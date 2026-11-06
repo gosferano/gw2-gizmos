@@ -1,4 +1,4 @@
-using Gw2Gizmos.Data.Static.Crafting;
+﻿using Gw2Gizmos.Data.Static.Crafting;
 
 namespace Gw2Gizmos.Data.Static.Tests;
 
@@ -113,9 +113,10 @@ public class CraftingDataTests
     [Fact]
     public void A_forge_ingredient_the_wiki_names_in_the_plural_is_resolved()
     {
-        // Gift of Expertise's recipe takes "50 Obsidian Shards"; without the id it would be dropped.
+        // Gift of Expertise's recipe takes "50 Obsidian Shards"; without the id it would be dropped. (Vendors sell it
+        // for items too; those exchanges name their vendor.)
         const int GiftOfExpertise = 100852;
-        StaticRecipe recipe = Assert.Single(StaticRecipes.ByOutputItemId[GiftOfExpertise]);
+        StaticRecipe recipe = Assert.Single(StaticRecipes.ByOutputItemId[GiftOfExpertise], r => r.Method is null);
 
         Assert.Contains(recipe.Ingredients, i => i.ItemId == ObsidianShard && i.Count == 50);
     }

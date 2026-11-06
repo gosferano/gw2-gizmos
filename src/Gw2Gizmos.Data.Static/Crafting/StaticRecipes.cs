@@ -1,10 +1,11 @@
-namespace Gw2Gizmos.Data.Static.Crafting;
+﻿namespace Gw2Gizmos.Data.Static.Crafting;
 
 /// <summary>
 /// Crafting recipes the GW2 API (<c>/v2/recipes</c>) genuinely doesn't expose — the "Place of Power" combine and
-/// the legendary armory's Memories (hand-written below; verified absent from the API) and the Mystic Forge recipes
-/// scraped from the wiki
-/// (<see cref="MysticForgeRecipes"/>). The engine consults these only when an item has no API recipe, so a
+/// the legendary armory's Memories (hand-written below; verified absent from the API), the Mystic Forge recipes
+/// scraped from the wiki (<see cref="MysticForgeRecipes"/>), and vendor exchanges: offers paid only in items (e.g.
+/// Gift of Bloodstone Magic for Blood Ruby, Jade Shard and Orrian Pearl), which work like a recipe
+/// (<see cref="VendorItems"/>). The engine consults these only when an item has no API recipe, so a
 /// forge-only intermediate is priced from its tradeable inputs instead of dropping to 0. (Time-gated ascended
 /// mats like Lump of Mithrillium are <em>in</em> the API, so they're not duplicated here.)
 /// </summary>
@@ -32,6 +33,8 @@ public static class StaticRecipes
             [95086] = [ArmoryMemory(95086, 30704)], // Memory of Twilight — Twilight
         };
 
+        HashSet<int> curated = byOutput.Keys.ToHashSet();
+
         // Mystic Forge recipes from the embedded wiki scrape: keep every usable variant per output (see IsUsable),
         // never overriding a hand-curated recipe above. The engine compares variants by real cost and picks the
         // cheapest, so no variant is preferred here.
@@ -47,8 +50,53 @@ public static class StaticRecipes
             byOutput[group.Key] = group.Select(ToStaticRecipe).ToList();
         }
 
+        // Vendor exchanges: an offer paid only in items is a recipe (its items in, the item out), so the item gets a
+        // craft tree and is costed from what it's exchanged for. Added alongside any forge recipes (the engine takes
+        // the cheapest), never to a hand-curated output.
+        foreach (var group in Exchanges().GroupBy(recipe => recipe.OutputItemId))
+        {
+            if (curated.Contains(group.Key))
+            {
+                continue;
+            }
+
+            byOutput[group.Key] = byOutput.TryGetValue(group.Key, out IReadOnlyList<StaticRecipe>? forge)
+                ? [.. forge, .. group]
+                : group.ToList();
+        }
+
         return byOutput;
     }
+
+    /// <summary>
+    /// Every vendor offer paid only in items — no coin or account currency — as a recipe labelled with the vendor
+    /// (e.g. "Miyani"). An offer that takes the item it gives isn't a way to get it, so it's left out;
+    /// so are repeats of the same exchange from another vendor.
+    /// </summary>
+    private static IEnumerable<StaticRecipe> Exchanges() =>
+        VendorItems.All
+            .Where(item => item.GameId is not null)
+            .SelectMany(item => item.Offers.Select(offer => (OutputId: item.GameId!.Value, Offer: offer)))
+            // A purchase cap (once a day, once a week) still makes a way to get it, often the cheapest; an offer
+            // only there during a festival doesn't.
+            .Where(pair => pair.Offer.Quantity > 0
+                && !pair.Offer.IsFestivalOnly
+                && pair.Offer.Cost.Count > 0
+                && pair.Offer.Cost.All(cost => cost.ItemId is > 0 && cost.CurrencyId is null && cost.Value > 0)
+                && pair.Offer.Cost.All(cost => cost.ItemId != pair.OutputId))
+            .DistinctBy(pair => (pair.OutputId, pair.Offer.Quantity, string.Join('+', pair.Offer.Cost
+                .Select(cost => $"{cost.Value}x{cost.ItemId}").Order(StringComparer.Ordinal))))
+            .Select(pair => new StaticRecipe
+            {
+                OutputItemId = pair.OutputId,
+                OutputItemCount = pair.Offer.Quantity,
+                // Shown as "(from Miyani)" in the craft tree. The wiki also models a choice chest as a vendor (you
+                // pick an item from it), which reads right the same way: "(from Amnytas: Commander's Choice Chest)".
+                Method = pair.Offer.Vendor,
+                Ingredients = pair.Offer.Cost
+                    .Select(cost => new StaticIngredient { ItemId = cost.ItemId!.Value, Count = cost.Value })
+                    .ToList(),
+            });
 
     private static StaticRecipe ToStaticRecipe(MysticForgeRecipe recipe) => new()
     {
