@@ -1,4 +1,4 @@
-namespace Gw2Gizmos.Data.Static.Crafting;
+﻿namespace Gw2Gizmos.Data.Static.Crafting;
 
 /// <summary>
 /// An item sold by one or more NPC vendors — data the GW2 API doesn't expose (it only has the merchant
@@ -49,6 +49,17 @@ public sealed record VendorOffer
     public int Quantity { get; init; } = 1;
 
     public IReadOnlyList<CostComponent> Cost { get; init; } = [];
+
+    /// <summary>What it takes to be offered it, as the wiki words it (e.g. "the festival [[Lunar New Year]]"), or
+    /// null when anyone can buy it.</summary>
+    public string? Requirement { get; init; }
+
+    /// <summary>Sold only while a festival runs, so not a way to get the item most of the year. The wiki words it
+    /// "the festival [[Wintersday]]" or "the [[festival]] [[Wintersday]]"; an achievement may have the word in its
+    /// name ("Festival Frequenter"), so it's only the start that counts.</summary>
+    public bool IsFestivalOnly =>
+        Requirement?.Replace("[[festival]]", "festival", StringComparison.OrdinalIgnoreCase)
+            .StartsWith("the festival ", StringComparison.OrdinalIgnoreCase) == true;
 }
 
 /// <summary>One component of a price: <see cref="Value"/> of <see cref="Currency"/>. The currency is either a
