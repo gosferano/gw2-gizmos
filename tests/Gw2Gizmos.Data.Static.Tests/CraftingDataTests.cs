@@ -99,8 +99,8 @@ public class CraftingDataTests
         }
 
         // Obsidian Shard's only scraped forge recipe sacrifices a Mini Risen Priest of Balthazar — a minipet is
-        // never a sensible input for a commodity material, so it's dropped and the item has no curated recipe.
-        Assert.False(StaticRecipes.ByOutputItemId.ContainsKey(ObsidianShard));
+        // never a sensible input for a commodity material, so it's dropped; it's had only from vendors and bags of it.
+        Assert.DoesNotContain(StaticRecipes.ByOutputItemId[ObsidianShard], recipe => recipe.Method is null);
 
         // Mystic Clover succeeds only ~30% of the time, so every variant's yield is chance-adjusted and kept
         // exact (not rounded): the 10-forge variant gives 10 × ~0.3 ≈ 3 (never the nominal 10). Both the 1- and

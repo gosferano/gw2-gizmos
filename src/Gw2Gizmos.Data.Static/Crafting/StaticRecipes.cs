@@ -5,7 +5,8 @@
 /// the legendary armory's Memories (hand-written below; verified absent from the API), the Mystic Forge recipes
 /// scraped from the wiki (<see cref="MysticForgeRecipes"/>), and vendor exchanges: offers paid only in items (e.g.
 /// Gift of Bloodstone Magic for Blood Ruby, Jade Shard and Orrian Pearl), which work like a recipe
-/// (<see cref="VendorItems"/>). The engine consults these only when an item has no API recipe, so a
+/// (<see cref="VendorItems"/>), and opening a container that holds exactly one item (<see cref="ContainerContents"/>).
+/// The engine consults these only when an item has no API recipe, so a
 /// forge-only intermediate is priced from its tradeable inputs instead of dropping to 0. (Time-gated ascended
 /// mats like Lump of Mithrillium are <em>in</em> the API, so they're not duplicated here.)
 /// </summary>
@@ -51,9 +52,9 @@ public static class StaticRecipes
         }
 
         // Vendor exchanges: an offer paid only in items is a recipe (its items in, the item out), so the item gets a
-        // craft tree and is costed from what it's exchanged for. Added alongside any forge recipes (the engine takes
-        // the cheapest), never to a hand-curated output.
-        foreach (var group in Exchanges().GroupBy(recipe => recipe.OutputItemId))
+        // craft tree and is costed from what it's exchanged for; so is opening a container for what it holds. Added
+        // alongside any forge recipes (the engine takes the cheapest), never to a hand-curated output.
+        foreach (var group in Exchanges().Concat(Openings()).GroupBy(recipe => recipe.OutputItemId))
         {
             if (curated.Contains(group.Key))
             {
@@ -96,6 +97,19 @@ public static class StaticRecipes
                 Ingredients = pair.Offer.Cost
                     .Select(cost => new StaticIngredient { ItemId = cost.ItemId!.Value, Count = cost.Value })
                     .ToList(),
+            });
+
+    /// <summary>Opening a container that holds exactly one item, guaranteed, as a recipe: the container in, what it
+    /// holds out (e.g. a Discounted Shard of Lowland Shore, for a Shard of Lowland Shore).</summary>
+    private static IEnumerable<StaticRecipe> Openings() =>
+        ContainerContents.All
+            .Where(content => content.ItemId != content.ContainerId)
+            .Select(content => new StaticRecipe
+            {
+                OutputItemId = content.ItemId,
+                OutputItemCount = content.Quantity,
+                Method = "opening a container",
+                Ingredients = [new StaticIngredient { ItemId = content.ContainerId, Count = 1 }],
             });
 
     private static StaticRecipe ToStaticRecipe(MysticForgeRecipe recipe) => new()

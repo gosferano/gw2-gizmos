@@ -1,4 +1,4 @@
-namespace Gw2Gizmos.Data.Static.Crafting;
+﻿namespace Gw2Gizmos.Data.Static.Crafting;
 
 /// <summary>
 /// Items earned by playing rather than bought, crafted or sold by a vendor: they cost no coin, only play time, so
@@ -22,6 +22,5 @@ public static class EarnedItems
         [36450] = "chests and achievement rewards", // Sip of Liquid Karma
         [45175] = "salvaging and chests", // Fine Essence of Luck
         [96410] = "drops in the Echovald Wilds", // Stained Glass Shard
-        [66608] = "gathering and drops in the Maguuma Wastes", // Pile of Silky Sand
     };
 }
