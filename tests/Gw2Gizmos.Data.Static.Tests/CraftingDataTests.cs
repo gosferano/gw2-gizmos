@@ -1,4 +1,4 @@
-﻿using Gw2Gizmos.Data.Static.Crafting;
+using Gw2Gizmos.Data.Static.Crafting;
 
 namespace Gw2Gizmos.Data.Static.Tests;
 

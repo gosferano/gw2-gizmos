@@ -22,6 +22,21 @@
                 </DockPanel>
             </c:Card>
 
+            <!-- The day-night cycle on the Events page and the Dashboard. -->
+            <c:Card Margin="0,0,0,14" Padding="16,12">
+                <DockPanel>
+                    <ToggleSwitch DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"
+                                  OnContent="" OffContent="" IsChecked="{Binding ShowDayNight}" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Show day/night cycle" FontWeight="Medium" FontSize="14"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock TextWrapping="Wrap" Margin="0,2,0,0"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Text="The time of day in Tyria, and when it changes: a chip on the Events page, and a line under the map you're on on the Dashboard." />
+                    </StackPanel>
+                </DockPanel>
+            </c:Card>
+
             <TextBlock Margin="0,0,0,14" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="Turn the data the worker syncs on or off. A feature that's on but whose API key lacks the permission it needs is flagged here and in red on the API keys page." />

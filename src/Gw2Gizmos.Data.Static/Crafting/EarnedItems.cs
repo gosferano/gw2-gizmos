@@ -1,4 +1,4 @@
-﻿namespace Gw2Gizmos.Data.Static.Crafting;
+namespace Gw2Gizmos.Data.Static.Crafting;
 
 /// <summary>
 /// Items earned by playing rather than bought, crafted or sold by a vendor: they cost no coin, only play time, so

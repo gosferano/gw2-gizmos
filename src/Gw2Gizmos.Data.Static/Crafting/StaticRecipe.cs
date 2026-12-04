@@ -1,4 +1,4 @@
-﻿namespace Gw2Gizmos.Data.Static.Crafting;
+namespace Gw2Gizmos.Data.Static.Crafting;
 
 /// <summary>
 /// A crafting recipe that the GW2 API's <c>/v2/recipes</c> doesn't expose — Mystic Forge combines, daily

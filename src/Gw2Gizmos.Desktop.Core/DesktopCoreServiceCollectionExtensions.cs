@@ -103,6 +103,9 @@ public static class DesktopCoreServiceCollectionExtensions
         services.AddSingleton<EventFavoritesStore>();
         services.AddSingleton<ReminderSettingsStore>();
         services.AddHostedService<EventReminderService>();
+        // The day-night cycle (Events page and Dashboard); a singleton so its clock keeps ticking.
+        services.AddSingleton<DayNightSettingsStore>();
+        services.AddSingleton<DayNightViewModel>();
 
         // The user's price alerts on trading-post items.
         services.AddSingleton<PriceAlertStore>();

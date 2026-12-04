@@ -26,6 +26,7 @@ public sealed class SettingsViewModel : ViewModelBase
     private readonly IAppInstallation _installation;
     private readonly IDialogService _dialogs;
     private readonly IHostApplicationLifetime _lifetime;
+    private readonly DayNightSettingsStore _dayNight;
     private bool _deleteDataOnUninstall;
 
     public SettingsViewModel(
@@ -35,9 +36,11 @@ public sealed class SettingsViewModel : ViewModelBase
         IStartupRegistration startup,
         IAppInstallation installation,
         IDialogService dialogs,
-        IHostApplicationLifetime lifetime
+        IHostApplicationLifetime lifetime,
+        DayNightSettingsStore dayNight
     )
     {
+        _dayNight = dayNight;
         _features = features;
         _keyStore = keyStore;
         _selected = selected;
@@ -66,6 +69,20 @@ public sealed class SettingsViewModel : ViewModelBase
             if (value != _startup.IsEnabled)
             {
                 _startup.SetEnabled(value);
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    /// <summary>Show the day-night cycle on the Events page and the Dashboard.</summary>
+    public bool ShowDayNight
+    {
+        get => _dayNight.Show;
+        set
+        {
+            if (value != _dayNight.Show)
+            {
+                _dayNight.Show = value;
                 OnPropertyChanged();
             }
         }

@@ -1,4 +1,4 @@
-﻿using Gw2Gizmos.RecipeFinder.Model;
+using Gw2Gizmos.RecipeFinder.Model;
 
 namespace Gw2Gizmos.Desktop.Core.Tests;
 

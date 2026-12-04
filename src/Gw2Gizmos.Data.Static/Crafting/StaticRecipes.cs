@@ -1,4 +1,4 @@
-﻿namespace Gw2Gizmos.Data.Static.Crafting;
+namespace Gw2Gizmos.Data.Static.Crafting;
 
 /// <summary>
 /// Crafting recipes the GW2 API (<c>/v2/recipes</c>) genuinely doesn't expose — the "Place of Power" combine and
