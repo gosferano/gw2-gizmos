@@ -13,7 +13,8 @@ namespace Gw2Gizmos.Desktop.Core;
 /// <summary>
 /// Fires a reminder (toast + in-app feed, via the composite <see cref="INotifier"/>) shortly before each
 /// event the user has subscribed to on the Events screen — festival events only while their festival is the one the
-/// user marked as running, and none for an event the account has already done this reset. Runs in the desktop
+/// user marked as running, and none for an event the account has already done this reset — and before night or day
+/// in a day-night cycle the user asked to hear about (<see cref="DayNightCycles.Reminders"/>). Runs in the desktop
 /// process because that owns the OS notifications. Each occurrence is notified at most once, tracked by its start
 /// time.
 /// </summary>
@@ -41,7 +42,7 @@ public sealed class EventReminderService : BackgroundService
         _settings = settings;
         _notifier = notifier;
         _logger = logger;
-        _events = EventSchedule.All.ToDictionary(e => e.Id);
+        _events = EventSchedule.All.Concat(DayNightCycles.Reminders).ToDictionary(e => e.Id);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

@@ -80,10 +80,12 @@ public sealed class DashboardViewModel : ViewModelBase, INavigationAware
         WorkerProcessLauncher worker,
         LiveGameMonitor liveGame,
         MapNames mapNames,
-        ResetProgressCardViewModel resets
+        ResetProgressCardViewModel resets,
+        DayNightViewModel dayNight
     )
     {
         Resets = resets;
+        DayNight = dayNight;
         _liveGame = liveGame;
         _mapNames = mapNames;
         _scopeFactory = scopeFactory;
@@ -137,6 +139,9 @@ public sealed class DashboardViewModel : ViewModelBase, INavigationAware
 
     /// <summary>The Daily and weekly card.</summary>
     public ResetProgressCardViewModel Resets { get; }
+
+    /// <summary>The time of day on the map being played, for the live card.</summary>
+    public DayNightViewModel DayNight { get; }
 
     // --- Live session card ---
 

@@ -36,10 +36,12 @@ public sealed class EventsViewModel : ViewModelBase
         IUiDispatcher dispatcher,
         IClipboardService clipboard,
         PageTargets targets,
-        CompletedEvents completed
+        CompletedEvents completed,
+        DayNightViewModel dayNight
     )
     {
         _completed = completed;
+        DayNight = dayNight;
         // Opened on a particular event (e.g. from the global search): start filtered to it.
         _searchText = targets.TakeEventSearch() ?? string.Empty;
         _reminderSettings = reminderSettings;
@@ -75,6 +77,9 @@ public sealed class EventsViewModel : ViewModelBase
         _timer = dispatcher.CreateTimer(TimeSpan.FromSeconds(1), Refresh);
         _timer.Start();
     }
+
+    /// <summary>The day-night cycle: the toolbar's chip and the rows it opens above the list.</summary>
+    public DayNightViewModel DayNight { get; }
 
     /// <summary>Live, sorted + filtered view of every scheduled event (bound to the page).</summary>
     public IItemsView Events => _view;

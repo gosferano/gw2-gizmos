@@ -8,9 +8,28 @@
     </UserControl.Styles>
 
     <c:PageShell Title="Events" Scrollable="False">
-        <Grid RowDefinitions="Auto,*">
-            <!-- Toolbar: lead-time dropdown, expansion multi-select dropdown, festival dropdown, and search. -->
-            <DockPanel Grid.Row="0" Margin="0,0,16,10">
+        <Grid RowDefinitions="Auto,Auto,Auto,*">
+            <!-- Toolbar: lead-time dropdown, expansion multi-select dropdown, festival dropdown, hide done, and the
+                 day-night chip; the search gets the row below to itself. -->
+            <DockPanel Grid.Row="0" Margin="0,0,16,8" LastChildFill="False">
+                <!-- The time of day (the map being played's, else Tyria's); opens a row per cycle above the list. -->
+                <ToggleButton DockPanel.Dock="Right" VerticalAlignment="Center" Padding="10,4"
+                              Height="{StaticResource FormControlHeight}" CornerRadius="14"
+                              IsVisible="{Binding DayNight.IsShown}" IsChecked="{Binding DayNight.IsExpanded}"
+                              ToolTip.Tip="{Binding DayNight.ChipTip}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <c:FluentIcon Symbol="WeatherSunny24" FontSize="16" VerticalAlignment="Center"
+                                      IsVisible="{Binding !DayNight.ChipIsNight}" />
+                        <c:FluentIcon Symbol="WeatherMoon24" FontSize="16" VerticalAlignment="Center"
+                                      IsVisible="{Binding DayNight.ChipIsNight}" />
+                        <TextBlock Text="{Binding DayNight.ChipText}" VerticalAlignment="Center" />
+                        <c:FluentIcon Symbol="ChevronDown24" FontSize="12" VerticalAlignment="Center" Opacity="0.6"
+                                      IsVisible="{Binding !DayNight.IsExpanded}" />
+                        <c:FluentIcon Symbol="ChevronUp24" FontSize="12" VerticalAlignment="Center" Opacity="0.6"
+                                      IsVisible="{Binding DayNight.IsExpanded}" />
+                    </StackPanel>
+                </ToggleButton>
+
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0">
                     <TextBlock Text="Remind me" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -54,14 +73,86 @@
                           IsVisible="{Binding HasCompletionData}" VerticalAlignment="Center" Margin="0,0,12,0"
                           ToolTip.Tip="Hide world bosses and metas whose reward you've already had this reset" />
 
-                <TextBox PlaceholderText="Search events…" VerticalAlignment="Center" VerticalContentAlignment="Center"
-                         Height="{StaticResource FormControlHeight}" Text="{Binding SearchText}" />
             </DockPanel>
+
+            <TextBox Grid.Row="1" Margin="0,0,16,10" PlaceholderText="Search events…" VerticalContentAlignment="Center"
+                     Height="{StaticResource FormControlHeight}" Text="{Binding SearchText}" />
+
+            <!-- A row per day-night cycle, like an event's: its stage, the next two hours on a bar, when the next stage
+                 begins, and reminders before night and day. Outside the list, so search, filters and sorting pass it
+                 by. -->
+            <StackPanel Grid.Row="2" Margin="0,0,0,10">
+                <StackPanel.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                        <Binding Path="DayNight.IsShown" />
+                        <Binding Path="DayNight.IsExpanded" />
+                    </MultiBinding>
+                </StackPanel.IsVisible>
+                <ItemsControl ItemsSource="{Binding DayNight.Rows}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="core:DayNightRowViewModel">
+                            <c:Card Margin="0,0,16,8" Padding="14,11" VerticalContentAlignment="Center">
+                                <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
+                                    <Border Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0"
+                                            Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="4" Padding="8,3" MinWidth="68">
+                                        <TextBlock Text="Cycle" FontSize="11" TextAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0" MinWidth="170">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <c:FluentIcon Symbol="WeatherSunny24" FontSize="15" VerticalAlignment="Center"
+                                                          IsVisible="{Binding !IsNight}" />
+                                            <c:FluentIcon Symbol="WeatherMoon24" FontSize="15" VerticalAlignment="Center"
+                                                          IsVisible="{Binding IsNight}" />
+                                            <TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="14"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,1,0,0">
+                                            <TextBlock Text="{Binding Releases}" FontSize="12"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text=" · the map you're on" FontSize="12" FontWeight="Medium"
+                                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                       IsVisible="{Binding IsCurrentMap}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <c:DayNightBar Grid.Column="2" Height="12" VerticalAlignment="Center"
+                                                   Segments="{Binding Segments}" Now="{Binding Now}"
+                                                   NowBrush="{DynamicResource SystemFillColorCriticalBrush}"
+                                                   BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" />
+                                    <TextBlock Grid.Column="3" Text="{Binding Countdown}" VerticalAlignment="Center"
+                                               HorizontalAlignment="Right" FontSize="14" FontWeight="Medium"
+                                               MinWidth="120" TextAlignment="Right" Margin="12,0,0,0" />
+                                    <!-- Reminders before night and before day. -->
+                                    <DropDownButton Grid.Column="4" Margin="14,0,0,0" VerticalAlignment="Center"
+                                                    Padding="8" ToolTip.Tip="Remind me before night or day">
+                                        <Panel>
+                                            <c:FluentIcon Symbol="Alert24" FontSize="18" IsVisible="{Binding !HasReminder}" />
+                                            <c:FluentIcon Symbol="AlertOn24" FontSize="18" IsVisible="{Binding HasReminder}" />
+                                        </Panel>
+                                        <DropDownButton.Flyout>
+                                            <Flyout Placement="BottomEdgeAlignedRight">
+                                                <StackPanel Spacing="2">
+                                                    <CheckBox Content="Remind me before night"
+                                                              IsChecked="{Binding RemindBeforeNight}" />
+                                                    <CheckBox Content="Remind me before day"
+                                                              IsChecked="{Binding RemindBeforeDay}" />
+                                                </StackPanel>
+                                            </Flyout>
+                                        </DropDownButton.Flyout>
+                                    </DropDownButton>
+                                </Grid>
+                            </c:Card>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Border Height="1" Margin="0,2,16,0" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+            </StackPanel>
 
             <!-- One card per event, in a virtualizing ListBox kept in order by the live-sorted view (favorites, then
                  active, then soonest). The cards leave a right-hand gutter for the scrollbar; the bare item container
                  has no selection highlight while the in-card buttons stay interactive. -->
-            <ListBox Grid.Row="1" ItemsSource="{Binding Events}" Background="Transparent" BorderThickness="0"
+            <ListBox Grid.Row="3" ItemsSource="{Binding Events}" Background="Transparent" BorderThickness="0"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                 <ListBox.ItemContainerTheme>
                     <ControlTheme TargetType="ListBoxItem">

@@ -25,6 +25,15 @@
                     <TextBlock Text="{Binding LiveCharacter}" FontSize="22" FontWeight="Medium" Margin="0,4,0,0"
                                TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{Binding LiveMap}" Opacity="0.8" TextTrimming="CharacterEllipsis" />
+                    <!-- The time of day here, e.g. "Day · dusk in 23m"; none on a map keeping its own time. -->
+                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,2,0,0" Opacity="0.8"
+                                IsVisible="{Binding DayNight.HasMapLine}">
+                        <c:FluentIcon Symbol="WeatherSunny24" FontSize="14" VerticalAlignment="Center"
+                                      IsVisible="{Binding !DayNight.MapLineIsNight}" />
+                        <c:FluentIcon Symbol="WeatherMoon24" FontSize="14" VerticalAlignment="Center"
+                                      IsVisible="{Binding DayNight.MapLineIsNight}" />
+                        <TextBlock Text="{Binding DayNight.MapLine}" VerticalAlignment="Center" />
+                    </StackPanel>
                 </StackPanel>
 
                 <!-- Session open: duration and loot so far. -->
