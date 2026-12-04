@@ -376,6 +376,64 @@ public sealed class CraftCostTests : IDisposable
     }
 
     [Fact]
+    public async Task A_shard_is_had_cheaper_by_opening_a_discounted_one()
+    {
+        // The weekly Discounted Shard of Lowland Shore, for an Amalgamated Gemstone, a Curious Lowland Honeycomb and
+        // karma, holds one shard: opening it is cheaper than the trading post's.
+        const int ShardOfLowlandShore = 102569, AmalgamatedGemstone = 68063;
+        Seed((ShardOfLowlandShore, 18_500), (AmalgamatedGemstone, 10_000));
+        // What the gemstone is forged from (dust, crests, orbs, …), priced, so the forge doesn't read as free.
+        Seed(Gw2Gizmos.Data.Static.Crafting.StaticRecipes.ByOutputItemId[AmalgamatedGemstone]
+            .SelectMany(recipe => recipe.Ingredients)
+            .Select(ingredient => ingredient.ItemId)
+            .Distinct()
+            .Select(id => (id, 2_000))
+            .ToArray());
+
+        await using Gw2GizmosDbContext db = _fixture.NewContext();
+        var builder = new RecipeTreeBuilder(db, RecipeFinder.Configuration.CoinOnly, null);
+        RecipeNode shard = await builder.BuildTreeAsync(ShardOfLowlandShore, CancellationToken.None);
+
+        Assert.Equal("opening a container", shard.AcquiredVia);
+        Assert.True(shard.EffectiveCost < 18_500m);
+        // Labelled for what they are, and the discounted shard's vendor offer isn't also its "buy" price: it's the
+        // exchange below it.
+        RecipeNode discounted = Assert.Single(shard.Ingredients);
+        Assert.Equal(("open", "exchange"), (shard.CraftLabel, discounted.CraftLabel));
+        Assert.Empty(discounted.VendorOffers);
+    }
+
+    [Fact]
+    public async Task A_material_traded_for_tokens_worth_nothing_is_bought_instead()
+    {
+        // A Kodan Landspeaker gives Lowland Pine Logs for Curious Mursaat Ruin Shards, which cost no coin: the logs
+        // aren't free, they cost what the trading post asks.
+        const int LowlandPineLog = 102503;
+        Seed((LowlandPineLog, 46));
+
+        await using Gw2GizmosDbContext db = _fixture.NewContext();
+        var builder = new RecipeTreeBuilder(db, RecipeFinder.Configuration.CoinOnly, null);
+        RecipeNode log = await builder.BuildTreeAsync(LowlandPineLog, CancellationToken.None);
+
+        Assert.Equal(46m, log.EffectiveCostOrNull);
+    }
+
+    [Fact]
+    public async Task A_gift_a_vendor_takes_back_with_ectoplasm_costs_its_parts_too()
+    {
+        // Ward Crafter Lucirae gives a Gift of Janthir Wilds for its four parts and 5 Globs of Ectoplasm: the gift
+        // costs the parts, not just the ectoplasm.
+        const int GiftOfJanthirWilds = 102514, Ectoplasm = 19721;
+        Seed((Ectoplasm, 1_600));
+
+        await using Gw2GizmosDbContext db = _fixture.NewContext();
+        var builder = new RecipeTreeBuilder(db, RecipeFinder.Configuration.CoinOnly, null);
+        RecipeNode gift = await builder.BuildTreeAsync(GiftOfJanthirWilds, CancellationToken.None);
+
+        Assert.NotEqual(5 * 1_600m, gift.EffectiveCost);
+    }
+
+    [Fact]
     public async Task Items_held_that_the_trading_post_does_not_buy_get_a_coin_cost()
     {
         // Made-up ids: an untradeable item crafted from 2 of a priced material, and a tradeable one, both held.

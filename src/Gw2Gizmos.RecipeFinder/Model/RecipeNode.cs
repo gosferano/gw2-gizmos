@@ -27,6 +27,13 @@ public class RecipeNode
     public bool AutoExpand => Depth < 2;
     public bool IsCurrency { get; set; }
 
+    /// <summary>For a currency a vendor exchange takes (<see cref="IsCurrency"/>), its coin value: the coin itself, or
+    /// an account currency at its derived weight. A craft's currency (e.g. Research Notes) counts as 0.</summary>
+    public decimal CurrencyValue { get; set; }
+
+    /// <summary>A currency with a coin value, shown beside its amount in the craft tree.</summary>
+    public bool HasCurrencyValue => IsCurrency && CurrencyValue > 0;
+
     /// <summary>For a currency a recipe takes (<see cref="IsCurrency"/>, e.g. Research Notes), its icon's URL.
     /// </summary>
     public string? CurrencyIconUrl { get; set; }
@@ -35,6 +42,10 @@ public class RecipeNode
     /// ingredients (e.g. "the legendary armory" for a Memory of Sunrise made from Sunrise) or by playing (e.g.
     /// "world completion", see <see cref="IsEarned"/>); null otherwise.</summary>
     public string? AcquiredVia { get; set; }
+
+    /// <summary>What making it from its ingredients is, as the craft tree labels its cost: "craft", "exchange" (a
+    /// vendor takes the ingredients for it) or "open" (it comes out of the container below it).</summary>
+    public string CraftLabel { get; set; } = "craft";
 
     /// <summary>Whether this item is earned by playing (world completion, a reward track, …), set by the builder.
     /// Like a vendor item sold for a currency, it's obtainable without coin, so it counts as 0 rather than as an
@@ -184,6 +195,7 @@ public class RecipeNode
         {
             if (child.IsCurrency)
             {
+                craftSum += child.CurrencyValue;
                 continue;
             }
 

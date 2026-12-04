@@ -1,3 +1,4 @@
+﻿using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -7,6 +8,8 @@ using System.Xml.Linq;
 //
 //   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper            # Mystic Forge recipes → mystic-forge-recipes.json
 //   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper -- vendors # vendor prices for those recipes' ingredients → vendor-items.json
+//   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper -- containers # vendor-sold containers' contents →
+//                                                                          container-contents.json
 //
 // Why the wiki: Mystic Forge recipes and vendor buy-prices aren't in the official v2 API, but they're needed
 // to value untradeable currencies/items (the forge outputs they make, the vendor cost of recipe ingredients)
@@ -19,6 +22,8 @@ const string Category = "Category:Mystic Forge recipes";
 const string UserAgent =
     "Gw2Gizmos-WikiDataScraper/0.1 (personal account-valuation tool; +https://github.com/gosferano/gw2-gizmos)";
 
+string OfferPageCache = Path.Combine(AppContext.BaseDirectory, "vendor-pages");
+
 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
 http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
 http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
@@ -28,6 +33,13 @@ http.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
 if (args.Length > 0 && args[0].Equals("vendors", StringComparison.OrdinalIgnoreCase))
 {
     await ScrapeVendorsAsync();
+    return;
+}
+
+// Containers mode: what the vendor-sold containers hold (run after 'vendors'; it reads that catalog).
+if (args.Length > 0 && args[0].Equals("containers", StringComparison.OrdinalIgnoreCase))
+{
+    await ScrapeContainersAsync();
     return;
 }
 
@@ -125,6 +137,121 @@ Console.Error.WriteLine($"Wrote {recipesWithIds.Count} recipe(s) to {outPath}");
 Console.Error.WriteLine("Next: 'dotnet run -- vendors' to scrape vendor prices for these recipes' ingredients.");
 
 // --- helpers ---
+
+// Containers mode entry point. Some vendors sell an item inside a container, e.g. a Discounted Shard of Lowland Shore
+// (for an Amalgamated Gemstone, once a week) that holds one Shard of Lowland Shore; opening it is the cheap way to the
+// shard. Of the items in the vendor catalog, /v2/items says which are containers, and the wiki's SMW says what each
+// holds. Only a container that holds exactly one thing, guaranteed, is kept: opening it is then as good as a recipe.
+async Task ScrapeContainersAsync()
+{
+    const string Gw2Api = "https://api.guildwars2.com/v2";
+    string vendorPath = Path.Combine(AppContext.BaseDirectory, "vendor-items.json");
+    if (!File.Exists(vendorPath))
+    {
+        Console.Error.WriteLine($"No {vendorPath}; run 'vendors' first.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    var names = new Dictionary<int, string>();
+    using (JsonDocument catalog = JsonDocument.Parse(await File.ReadAllTextAsync(vendorPath)))
+    {
+        foreach (JsonElement item in catalog.RootElement.GetProperty("items").EnumerateArray())
+        {
+            if (item.GetProperty("GameId").ValueKind == JsonValueKind.Number)
+            {
+                names[item.GetProperty("GameId").GetInt32()] = item.GetProperty("Item").GetString()!;
+            }
+        }
+    }
+
+    using var api = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+    api.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
+    var containers = new SortedDictionary<string, int>(StringComparer.Ordinal);
+    foreach (int[] chunk in names.Keys.Order().Chunk(200))
+    {
+        using HttpResponseMessage response = await api.GetAsync($"{Gw2Api}/items?ids={string.Join(',', chunk)}");
+        using JsonDocument page = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        if (page.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            continue;
+        }
+
+        foreach (JsonElement item in page.RootElement.EnumerateArray())
+        {
+            int id = item.GetProperty("id").GetInt32();
+            if (item.GetProperty("type").GetString() == "Container"
+                && names[id].IndexOfAny(['|', '[', ']', '{', '}', '=', '#', '<', '>']) < 0)
+            {
+                containers[names[id]] = id;
+            }
+        }
+    }
+
+    Console.Error.WriteLine($"{names.Count} vendor-sold item(s), {containers.Count} of them containers.");
+
+    // Every content row of each container, a few containers per query (the wiki caps an OR's depth).
+    var contents = new Dictionary<string, List<(string Item, int? ItemId, string? Chance, int Quantity)>>(
+        StringComparer.Ordinal);
+    List<string> containerNames = containers.Keys.ToList();
+    for (int i = 0; i < containerNames.Count; i += 12)
+    {
+        List<string> group = containerNames.GetRange(i, Math.Min(12, containerNames.Count - i));
+        string query = $"[[Contained in::{string.Join("||", group)}]]|?Contained in|?Contains item"
+            + "|?Contains item.Has game id|?Has contained item chance|?Has contained item quantity|limit=500";
+        string url = $"{ApiUrl}?action=ask&format=json&query={Uri.EscapeDataString(query)}";
+        using JsonDocument doc = JsonDocument.Parse(await GetWithRetryAsync(url));
+        if (doc.RootElement.TryGetProperty("query", out JsonElement qn)
+            && qn.TryGetProperty("results", out JsonElement rn) && rn.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty row in rn.EnumerateObject())
+            {
+                JsonElement po = row.Value.GetProperty("printouts");
+                if (FirstFulltext(po, "Contained in") is not { } container
+                    || FirstFulltext(po, "Contains item") is not { } item)
+                {
+                    continue;
+                }
+
+                if (!contents.TryGetValue(container, out var rows))
+                {
+                    contents[container] = rows = [];
+                }
+
+                rows.Add((
+                    item,
+                    FirstInt(po, "Has game id"),
+                    AllValues(po, "Has contained item chance").FirstOrDefault(),
+                    FirstInt(po, "Has contained item quantity") ?? 1));
+            }
+        }
+
+        Console.Error.WriteLine(
+            $"  contents: {Math.Min(i + 12, containerNames.Count)}/{containerNames.Count} containers…");
+        await Task.Delay(500);
+    }
+
+    List<ContainerContent> single = contents
+        .Where(pair => containers.ContainsKey(pair.Key)
+            && pair.Value is [{ ItemId: > 0, Quantity: > 0 } only]
+            && string.Equals(only.Chance, "Guaranteed", StringComparison.OrdinalIgnoreCase))
+        .Select(pair => new ContainerContent(
+            containers[pair.Key], pair.Key, pair.Value[0].ItemId!.Value, pair.Value[0].Item, pair.Value[0].Quantity))
+        .OrderBy(content => content.Container, StringComparer.Ordinal)
+        .ToList();
+
+    string outPath = Path.Combine(AppContext.BaseDirectory, "container-contents.json");
+    await File.WriteAllTextAsync(outPath, JsonSerializer.Serialize(
+        new
+        {
+            source = "https://wiki.guildwars2.com",
+            note = "Vendor-sold containers holding exactly one item, guaranteed: opening one gives Quantity of ItemId.",
+            count = single.Count,
+            containers = single,
+        },
+        new JsonSerializerOptions { WriteIndented = true }));
+    Console.Error.WriteLine($"Wrote {single.Count} single-item container(s) to {outPath}");
+}
 
 // Unlisted-items mode entry point. Achievement objectives (e.g. a legendary collection's pieces) often refer to items
 // /v2/items doesn't list, so the app has no name for them. Collect every objective item id from /v2/achievements, keep
@@ -250,6 +377,23 @@ async Task ScrapeUnlistedItemsAsync()
 // ?Sells item.Has game id printout supplies each item's id.
 async Task ScrapeVendorsAsync()
 {
+    // The sweep runs for a long time, and the wiki sheds load with 503s now and then. Progress is saved after every
+    // partition (the currencies found, the partitions done, the offers so far), and every page is cached (see
+    // GetOfferPageAsync), so a re-run picks up where the last one stopped instead of starting over. Both are removed
+    // once the catalog is written.
+    string progressPath = Path.Combine(AppContext.BaseDirectory, "vendor-progress.json");
+    VendorProgress progress = File.Exists(progressPath)
+        ? JsonSerializer.Deserialize<VendorProgress>(await File.ReadAllTextAsync(progressPath)) ?? new VendorProgress()
+        : new VendorProgress();
+    if (progress.Done.Count > 0)
+    {
+        Console.Error.WriteLine(
+            $"Resuming: {progress.Done.Count} partition(s) and {progress.Items.Count} item(s) from {progressPath}.");
+    }
+
+    async Task SaveProgressAsync() =>
+        await File.WriteAllTextAsync(progressPath, JsonSerializer.Serialize(progress));
+
     // Phase 1: discover the distinct cost-currencies. The SMW partition queries below match a currency's exact
     // text, so account currencies are seeded from the wiki's own Category:Currencies — those page titles are the
     // SMW-canonical names (e.g. "Tale of Dungeon Delving"). /v2/currencies names can differ ("Tales of Dungeon
@@ -257,36 +401,50 @@ async Task ScrapeVendorsAsync()
     // of currency ids later). The SMW sweep then adds item-currencies (ecto, tokens, candy) — not account
     // currencies — that the catalog also prices in.
     Dictionary<string, int> costCurrencyIds = await FetchCurrencyIdsAsync();
-    var currencies = new SortedSet<string>(StringComparer.Ordinal);
-    foreach (string c in await ListCategoryPagesAsync("Category:Currencies"))
+    var currencies = new SortedSet<string>(progress.Currencies, StringComparer.Ordinal);
+    if (currencies.Count == 0)
     {
-        currencies.Add(c);
-    }
-    foreach (string c in costCurrencyIds.Keys)
-    {
-        currencies.Add(c);
-    }
-    Console.Error.WriteLine($"Seeded {currencies.Count} account currenc(ies) from Category:Currencies + /v2; sweeping SMW for item-currencies…");
-    await ForEachOfferAsync("[[Has vendor::+]]|?Has item cost", po =>
-    {
-        foreach (CostComponent c in ReadCost(po))
+        foreach (string c in await ListCategoryPagesAsync("Category:Currencies"))
         {
-            currencies.Add(c.Currency);
+            currencies.Add(c);
         }
-    });
+        foreach (string c in costCurrencyIds.Keys)
+        {
+            currencies.Add(c);
+        }
+        Console.Error.WriteLine($"Seeded {currencies.Count} account currenc(ies) from Category:Currencies + /v2; sweeping SMW for item-currencies…");
+        await ForEachOfferAsync("[[Has vendor::+]]|?Has item cost", po =>
+        {
+            foreach (CostComponent c in ReadCost(po))
+            {
+                currencies.Add(c.Currency);
+            }
+        });
+        progress.Currencies = currencies.ToList();
+        await SaveProgressAsync();
+    }
     Console.Error.WriteLine($"Found {currencies.Count} cost-currenc(ies). Fetching each partition…");
 
     // Phase 2: fetch each currency's offers to completion. A multi-currency offer (e.g. coin + a token) shows
     // up in every one of its currencies' partitions, so de-dup offers by a content key. A currency that still
     // exceeds the cap (Coin) is sub-split by the sold item's rarity until every leaf fits.
-    var byItem = new Dictionary<string, VendorItem>(StringComparer.OrdinalIgnoreCase);
-    var seenOffers = new HashSet<string>();
+    var byItem = new Dictionary<string, VendorItem>(progress.Items, StringComparer.OrdinalIgnoreCase);
+    var seenOffers = new HashSet<string>(progress.SeenOffers);
+    async Task FinishPartitionAsync(string partition)
+    {
+        progress.Done.Add(partition);
+        progress.Items = byItem;
+        progress.SeenOffers = seenOffers;
+        await SaveProgressAsync();
+    }
+
     try
     {
         foreach (string currency in currencies)
         {
-            // SMW query values can't contain the markup delimiters.
-            if (currency.IndexOfAny(['|', '[', ']', '{', '}', '=', '#', '<', '>']) >= 0)
+            // SMW query values can't contain the markup delimiters, and an empty one matches nothing.
+            if (currency.Length == 0 || currency.IndexOfAny(['|', '[', ']', '{', '}', '=', '#', '<', '>']) >= 0
+                || progress.Done.Contains(currency))
             {
                 continue;
             }
@@ -297,12 +455,44 @@ async Task ScrapeVendorsAsync()
                 byItem,
                 seenOffers,
                 dimIndex: 0);
+            await FinishPartitionAsync(currency);
         }
     }
     catch (HttpRequestException ex)
     {
         Console.Error.WriteLine(
             $"  [warn] wiki throttled us ({ex.Message}); stopping early with {byItem.Count} item(s). Re-run 'vendors' to continue.");
+    }
+
+    // Phase 3: every offer, whatever it costs, split by the sold item's rarity and type. The currency partitions
+    // only reach the currencies Phase 1's capped sweep happened to see, so an item paid for with an item-currency
+    // outside it (e.g. Gift of Bloodstone Magic, for Blood Ruby, Jade Shard and Orrian Pearl) was never fetched.
+    // Offers already collected are de-duplicated.
+    const string AllOffers = "(all offers)";
+    try
+    {
+        if (!progress.Done.Contains(AllOffers))
+        {
+            await FetchPartitionAsync("all offers", "[[Has vendor::+]]", byItem, seenOffers, dimIndex: 0);
+            await FinishPartitionAsync(AllOffers);
+        }
+    }
+    catch (HttpRequestException ex)
+    {
+        Console.Error.WriteLine(
+            $"  [warn] wiki throttled us ({ex.Message}); stopping early with {byItem.Count} item(s). Re-run 'vendors' to continue.");
+    }
+
+    // An unfinished sweep would write a catalog missing whole partitions; stop and let a re-run resume instead.
+    int unfinished = currencies.Count(c => c.Length > 0
+        && c.IndexOfAny(['|', '[', ']', '{', '}', '=', '#', '<', '>']) < 0
+        && !progress.Done.Contains(c)) + (progress.Done.Contains(AllOffers) ? 0 : 1);
+    if (unfinished > 0)
+    {
+        Console.Error.WriteLine(
+            $"{unfinished} partition(s) unfinished; progress saved to {progressPath}. Re-run 'vendors' to continue.");
+        Environment.ExitCode = 1;
+        return;
     }
 
     // Resolve each cost currency to an id so a price is joinable: an item-currency (ecto, tokens, candy) → its
@@ -348,6 +538,8 @@ async Task ScrapeVendorsAsync()
         },
         new JsonSerializerOptions { WriteIndented = true });
     await File.WriteAllTextAsync(vendorPath, vendorJson);
+    File.Delete(progressPath);
+    Directory.Delete(OfferPageCache, recursive: true);
     Console.Error.WriteLine($"Wrote {vendorItems.Count} vendor-sold item(s) to {vendorPath}");
 }
 
@@ -359,7 +551,7 @@ async Task FetchPartitionAsync(
 {
     const string OfferPrintouts =
         "|?Sells item|?Sells item.Has game id|?Has vendor|?Has item cost|?Has item quantity"
-        + "|?Sells item.Has item rarity|?Sells item.Has item type";
+        + "|?Sells item.Has item rarity|?Sells item.Has item type|?Is historical|?Has requirement";
     // Each split dimension: the condition property (chained onto the sold item, or direct on the offer) and
     // the JSON printout key it returns under. Ordered coarse → fine; the last (vendor) breaks up anything that
     // a single rarity+type leaf still can't fit (e.g. the huge karma recipe-sheet catalog).
@@ -422,7 +614,7 @@ async Task<int> FetchByKeysetAsync(string baseCondition, Action<JsonElement> han
 {
     const string OfferPrintouts =
         "|?Sells item|?Sells item.Has game id|?Has vendor|?Has item cost|?Has item quantity"
-        + "|?Sells item.Has item rarity|?Sells item.Has item type";
+        + "|?Sells item.Has item rarity|?Sells item.Has item type|?Is historical|?Has requirement";
     int cursor = -1;
     int total = 0;
     while (true)
@@ -431,7 +623,7 @@ async Task<int> FetchByKeysetAsync(string baseCondition, Action<JsonElement> han
             + "|sort=Sells item.Has game id|order=asc|limit=500";
         string url = $"{ApiUrl}?action=ask&format=json&query={Uri.EscapeDataString(query)}";
 
-        using JsonDocument doc = JsonDocument.Parse(await GetWithRetryAsync(url));
+        using JsonDocument doc = JsonDocument.Parse(await GetOfferPageAsync(url));
         if (!doc.RootElement.TryGetProperty("query", out JsonElement qn) || !qn.TryGetProperty("results", out JsonElement rn))
         {
             break;
@@ -580,7 +772,7 @@ async Task<(int Count, bool Capped)> ForEachOfferAsync(string queryBody, Action<
     while (true)
     {
         string url = $"{ApiUrl}?action=ask&format=json&query={Uri.EscapeDataString($"{queryBody}|limit=500|offset={offset}")}";
-        using JsonDocument doc = JsonDocument.Parse(await GetWithRetryAsync(url));
+        using JsonDocument doc = JsonDocument.Parse(await GetOfferPageAsync(url));
         if (!doc.RootElement.TryGetProperty("query", out JsonElement queryNode)
             || !queryNode.TryGetProperty("results", out JsonElement resultsNode))
         {
@@ -664,6 +856,14 @@ static void AddOffer(JsonElement po, Dictionary<string, VendorItem> byItem, Hash
         return;
     }
 
+    // And offers the wiki marks historical on the vendor's own page (e.g. the Battle Master's old Gift of Battle for
+    // Badges of Honor, now only earned).
+    if (po.TryGetProperty("Is historical", out JsonElement historical) && historical.ValueKind == JsonValueKind.Array
+        && historical.EnumerateArray().Any(v => v.ValueKind == JsonValueKind.String && v.GetString() is "t" or "true"))
+    {
+        return;
+    }
+
     List<CostComponent> cost = ReadCost(po);
     int quantity = FirstInt(po, "Has item quantity") ?? 1;
 
@@ -681,7 +881,12 @@ static void AddOffer(JsonElement po, Dictionary<string, VendorItem> byItem, Hash
         byItem[item] = vi;
     }
 
-    vi.Offers.Add(new VendorOffer(vendor, quantity, cost));
+    // What it takes to be offered it at all, e.g. "the festival [[Lunar New Year]]".
+    string? requirement = po.TryGetProperty("Has requirement", out JsonElement req)
+        && req.ValueKind == JsonValueKind.Array && req.GetArrayLength() > 0 && req[0].ValueKind == JsonValueKind.String
+            ? req[0].GetString()
+            : null;
+    vi.Offers.Add(new VendorOffer(vendor, quantity, cost, requirement));
 }
 
 static string? FirstFulltext(JsonElement printouts, string property)
@@ -738,9 +943,10 @@ async Task<string> SendWithRetryAsync(Func<HttpRequestMessage> makeRequest)
             using HttpRequestMessage req = makeRequest();
             using HttpResponseMessage resp = await http.SendAsync(req);
             int code = (int)resp.StatusCode;
-            if ((code == 403 || code == 429 || code >= 500) && attempt < 6)
+            // Up to about six minutes in all: the wiki's 503s ("Backend fetch failed") can last minutes.
+            if ((code == 403 || code == 429 || code >= 500) && attempt < 9)
             {
-                int waitMs = 1000 * (int)Math.Pow(2, attempt); // 2s, 4s, 8s, 16s, 32s
+                int waitMs = 1000 * Math.Min((int)Math.Pow(2, attempt), 120); // 2s, 4s, … 64s, then 120s
                 Console.Error.WriteLine($"  HTTP {code}; backing off {waitMs}ms (attempt {attempt})…");
                 await Task.Delay(waitMs);
                 continue;
@@ -749,16 +955,54 @@ async Task<string> SendWithRetryAsync(Func<HttpRequestMessage> makeRequest)
             resp.EnsureSuccessStatusCode();
             return await resp.Content.ReadAsStringAsync();
         }
-        catch (HttpRequestException) when (attempt < 6)
+        catch (HttpRequestException) when (attempt < 9)
         {
-            await Task.Delay(1000 * (int)Math.Pow(2, attempt));
+            await Task.Delay(1000 * Math.Min((int)Math.Pow(2, attempt), 120));
         }
     }
 }
 
-// maxlag asks the wiki to shed our load first if its database replicas fall behind.
-Task<string> GetWithRetryAsync(string url) =>
-    SendWithRetryAsync(() => new HttpRequestMessage(HttpMethod.Get, url + "&maxlag=5"));
+// A page of vendor offers, from the page cache when an earlier run already fetched it. A big partition takes many
+// pages, and a 503 partway used to throw all of them away; with the cache a re-run replays them without asking the
+// wiki and continues from the first page it never got.
+async Task<string> GetOfferPageAsync(string url)
+{
+    string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(url)));
+    string path = Path.Combine(OfferPageCache, key + ".json");
+    if (File.Exists(path))
+    {
+        return await File.ReadAllTextAsync(path);
+    }
+
+    string body = await GetWithRetryAsync(url);
+    Directory.CreateDirectory(OfferPageCache);
+    await File.WriteAllTextAsync(path, body);
+    return body;
+}
+
+// maxlag asks the wiki to shed our load first if its database replicas fall behind. The CDN sometimes answers
+// with a 200 HTML page instead of the JSON asked for, so that's retried too; if it persists, it surfaces as an
+// HttpRequestException so a scrape stops early with what it has rather than crashing.
+async Task<string> GetWithRetryAsync(string url)
+{
+    for (int attempt = 1; ; attempt++)
+    {
+        string body = await SendWithRetryAsync(() => new HttpRequestMessage(HttpMethod.Get, url + "&maxlag=5"));
+        if (!body.TrimStart().StartsWith('<'))
+        {
+            return body;
+        }
+
+        if (attempt >= 6)
+        {
+            throw new HttpRequestException("The wiki kept answering with HTML instead of JSON.");
+        }
+
+        int waitMs = 1000 * (int)Math.Pow(2, attempt);
+        Console.Error.WriteLine($"  HTML instead of JSON; backing off {waitMs}ms (attempt {attempt})…");
+        await Task.Delay(waitMs);
+    }
+}
 
 async Task<List<string>> ListCategoryPagesAsync(string category)
 {
@@ -1024,9 +1268,23 @@ internal sealed record Recipe(
 
 internal sealed record Ingredient(int Count, string Name, int? Id);
 
+// A vendor sweep's saved progress (see ScrapeVendorsAsync).
+internal sealed class VendorProgress
+{
+    public List<string> Currencies { get; set; } = [];
+
+    public HashSet<string> Done { get; set; } = [];
+
+    public Dictionary<string, VendorItem> Items { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public HashSet<string> SeenOffers { get; set; } = [];
+}
+
+internal sealed record ContainerContent(int ContainerId, string Container, int ItemId, string Item, int Quantity);
+
 internal sealed record VendorItem(int? GameId, string Item, List<VendorOffer> Offers);
 
-internal sealed record VendorOffer(string Vendor, int Quantity, List<CostComponent> Cost);
+internal sealed record VendorOffer(string Vendor, int Quantity, List<CostComponent> Cost, string? Requirement);
 
 // A price component: paid in `Value` of `Currency`. The currency is either a tradeable item (then ItemId is
 // its /v2/items id) or an account currency (then CurrencyId is its /v2/currencies id). Coin sets CurrencyId.

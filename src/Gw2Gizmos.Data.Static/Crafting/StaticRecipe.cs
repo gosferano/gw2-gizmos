@@ -1,4 +1,4 @@
-namespace Gw2Gizmos.Data.Static.Crafting;
+﻿namespace Gw2Gizmos.Data.Static.Crafting;
 
 /// <summary>
 /// A crafting recipe that the GW2 API's <c>/v2/recipes</c> doesn't expose — Mystic Forge combines, daily
@@ -16,12 +16,43 @@ public sealed record StaticRecipe
     /// range). Kept as a real number, not rounded, so the per-output cost is exact.</summary>
     public decimal OutputItemCount { get; init; } = 1;
 
-    /// <summary>How the output is acquired when that isn't crafting or the Mystic Forge, e.g. "the legendary armory";
-    /// null for an ordinary craft.</summary>
+    /// <summary>How the output is acquired when that isn't crafting or the Mystic Forge, e.g. "the legendary armory"
+    /// or a vendor exchanging it for items, e.g. "Miyani"; null for an ordinary craft.</summary>
     public string? Method { get; init; }
+
+    /// <summary>Whether it's a craft, a vendor exchange or opening a container.</summary>
+    public StaticRecipeKind Kind { get; init; } = StaticRecipeKind.Craft;
 
     /// <summary>What the craft consumes. Reference tradeable items where possible so the cost is priceable.</summary>
     public required IReadOnlyList<StaticIngredient> Ingredients { get; init; }
+
+    /// <summary>The coin and account currencies a vendor exchange takes besides its items (e.g. the karma beside a
+    /// Discounted Shard's gemstone); none for a craft.</summary>
+    public IReadOnlyList<StaticCurrency> Currencies { get; init; } = [];
+}
+
+/// <summary>How a <see cref="StaticRecipe"/> makes its output.</summary>
+public enum StaticRecipeKind
+{
+    /// <summary>Crafted, forged, or another combine (the legendary armory).</summary>
+    Craft,
+
+    /// <summary>Bought from a vendor for items (and maybe coin or currencies).</summary>
+    Exchange,
+
+    /// <summary>Opened from a container that holds it.</summary>
+    Opening,
+}
+
+/// <summary>A currency a <see cref="StaticRecipe"/> takes: its /v2/currencies id (Coin = 1), name and amount per craft.
+/// </summary>
+public sealed record StaticCurrency
+{
+    public required int CurrencyId { get; init; }
+
+    public required string Name { get; init; }
+
+    public required int Amount { get; init; }
 }
 
 /// <summary>One input of a <see cref="StaticRecipe"/>: an item id and how many are consumed per craft.</summary>
