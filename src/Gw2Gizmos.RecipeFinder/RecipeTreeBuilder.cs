@@ -219,7 +219,7 @@ public class RecipeTreeBuilder
                 if (currentNode.Ingredients.Count > 0)
                 {
                     currentNode.CraftingCostPerUnit =
-                        currentNode.Ingredients.Where(child => !child.IsCurrency).Sum(child => child.EffectiveCost)
+                        currentNode.Ingredients.Sum(IngredientCost)
                         / currentNode.Count;
                 }
 
@@ -334,7 +334,8 @@ public class RecipeTreeBuilder
                     {
                         RecipeNode? recipeTree =
                             await BuildStaticRecipeTree(staticRecipe, currentNode.Count, ct, walk);
-                        if (recipeTree is not null && IsBetterVariant(recipeTree, bestRecipeTree))
+                        if (recipeTree is not null && (staticRecipe.Method is null || HasPricedInputs(recipeTree))
+                            && IsBetterVariant(recipeTree, bestRecipeTree))
                         {
                             bestRecipeTree = recipeTree;
                         }
@@ -549,6 +550,7 @@ public class RecipeTreeBuilder
             // a copy reads as an unpriced item, and the craft it's in as incomplete.
             IsCurrency = node.IsCurrency,
             CurrencyIconUrl = node.CurrencyIconUrl,
+            CurrencyValue = node.Count > 0 ? node.CurrencyValue * targetCount / node.Count : 0m,
             AcquiredVia = node.AcquiredVia,
             IsEarned = node.IsEarned,
             IsVendorAcquirable = node.IsVendorAcquirable,
@@ -623,7 +625,7 @@ public class RecipeTreeBuilder
         // Cost per output = total ingredient cost / total produced (crafts × yield), not / target — so a craft
         // that makes more than asked (or, for random recipes, a fractional expected yield) is costed exactly.
         recipeNode.CraftingCostPerUnit =
-            recipeNode.Ingredients.Where(child => !child.IsCurrency).Sum(child => child.EffectiveCost) / producedCount;
+            recipeNode.Ingredients.Sum(IngredientCost) / producedCount;
 
         return recipeNode;
     }
@@ -671,10 +673,35 @@ public class RecipeTreeBuilder
             recipeNode.Ingredients.Add(ingredientTree);
         }
 
+        // A vendor exchange's coin and currencies, at their coin value. Without a weight for an account currency (when
+        // they count) the exchange can't be costed, so it isn't used.
+        foreach (StaticCurrency currency in recipe.Currencies)
+        {
+            decimal? weight = currency.CurrencyId == 1 ? 1m
+                : !_priceConfiguration.CountAccountCurrencies ? 0m
+                : _currencyWeights!.TryGetValue(currency.Name, out decimal w) ? w
+                : null;
+            if (weight is null)
+            {
+                return null;
+            }
+
+            long amount = currency.Amount * craftsNeeded;
+            recipeNode.Ingredients.Add(new RecipeNode
+            {
+                ItemId = currency.CurrencyId,
+                Count = amount,
+                IsCurrency = true,
+                CurrencyIconUrl = _currencyIconById!.GetValueOrDefault(currency.CurrencyId),
+                CurrencyValue = amount * weight.Value,
+                ItemName = currency.Name,
+            });
+        }
+
         // Cost per output = total ingredient cost / total produced (crafts × expected yield), so a fractional
         // expected yield (e.g. a Mystic Clover forge's ~3.1) is costed exactly, not rounded.
         recipeNode.CraftingCostPerUnit =
-            recipeNode.Ingredients.Where(child => !child.IsCurrency).Sum(child => child.EffectiveCost) / producedCount;
+            recipeNode.Ingredients.Sum(IngredientCost) / producedCount;
 
         return recipeNode;
     }
@@ -699,6 +726,17 @@ public class RecipeTreeBuilder
 
         return new TradingPostPrices(sellOrderPrice, latest.Buy);
     }
+
+    /// <summary>Whether a vendor exchange or container opening costs something, with every item it takes costed. Paid
+    /// only in account-bound tokens (e.g. Lowland Pine Logs for Curious Mursaat Ruin Shards), it would cost nothing and
+    /// beat buying the item; with an item of unknown cost, it would look cheaper than it is.</summary>
+    private static bool HasPricedInputs(RecipeNode recipeTree) =>
+        recipeTree.CraftingCostPerUnit > 0
+        && recipeTree.Ingredients.All(child => child.IsCurrency || child.EffectiveCostOrNull is not null);
+
+    /// <summary>What an ingredient adds to its recipe's cost: a currency its coin value, an item its cost.</summary>
+    private static decimal IngredientCost(RecipeNode child) =>
+        child.IsCurrency ? child.CurrencyValue : child.EffectiveCost;
 
     /// <summary>Attach the vendor sale terms to a node: each distinct offer (by its quantity and cost parts, in any
     /// order) kept whole — its quantity and its full cost (every component together, amounts exactly as charged, each

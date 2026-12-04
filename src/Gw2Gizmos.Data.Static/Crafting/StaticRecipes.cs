@@ -3,8 +3,8 @@
 /// <summary>
 /// Crafting recipes the GW2 API (<c>/v2/recipes</c>) genuinely doesn't expose — the "Place of Power" combine and
 /// the legendary armory's Memories (hand-written below; verified absent from the API), the Mystic Forge recipes
-/// scraped from the wiki (<see cref="MysticForgeRecipes"/>), and vendor exchanges: offers paid only in items (e.g.
-/// Gift of Bloodstone Magic for Blood Ruby, Jade Shard and Orrian Pearl), which work like a recipe
+/// scraped from the wiki (<see cref="MysticForgeRecipes"/>), and vendor exchanges: offers that take items (e.g. Gift
+/// of Bloodstone Magic for Blood Ruby, Jade Shard and Orrian Pearl), which work like a recipe
 /// (<see cref="VendorItems"/>), and opening a container that holds exactly one item (<see cref="ContainerContents"/>).
 /// The engine consults these only when an item has no API recipe, so a
 /// forge-only intermediate is priced from its tradeable inputs instead of dropping to 0. (Time-gated ascended
@@ -70,9 +70,12 @@ public static class StaticRecipes
     }
 
     /// <summary>
-    /// Every vendor offer paid only in items — no coin or account currency — as a recipe labelled with the vendor
-    /// (e.g. "Miyani"). An offer that takes the item it gives isn't a way to get it, so it's left out;
-    /// so are repeats of the same exchange from another vendor.
+    /// Every vendor offer that takes items, maybe with coin or account currencies beside them (e.g. Miyani's Gift of
+    /// Bloodstone Magic for Blood Rubies, Jade Shards and Orrian Pearls, or a Discounted Shard of Lowland Shore for an
+    /// Amalgamated Gemstone, a Curious Lowland Honeycomb and karma), as a recipe labelled with the vendor. Its items
+    /// are then costed like any ingredient, crafted or bought. An offer that takes the item it gives isn't a way to get
+    /// it, so it's left out; so are repeats of the same exchange from another vendor, and an offer with a part that's
+    /// neither an item nor a known currency (an unresolved name).
     /// </summary>
     private static IEnumerable<StaticRecipe> Exchanges() =>
         VendorItems.All
@@ -82,11 +85,11 @@ public static class StaticRecipes
             // only there during a festival doesn't.
             .Where(pair => pair.Offer.Quantity > 0
                 && !pair.Offer.IsFestivalOnly
-                && pair.Offer.Cost.Count > 0
-                && pair.Offer.Cost.All(cost => cost.ItemId is > 0 && cost.CurrencyId is null && cost.Value > 0)
+                && pair.Offer.Cost.Any(IsItem)
+                && pair.Offer.Cost.All(cost => cost.Value > 0 && (IsItem(cost) || cost.CurrencyId is > 0))
                 && pair.Offer.Cost.All(cost => cost.ItemId != pair.OutputId))
             .DistinctBy(pair => (pair.OutputId, pair.Offer.Quantity, string.Join('+', pair.Offer.Cost
-                .Select(cost => $"{cost.Value}x{cost.ItemId}").Order(StringComparer.Ordinal))))
+                .Select(cost => $"{cost.Value}x{cost.ItemId}/{cost.CurrencyId}").Order(StringComparer.Ordinal))))
             .Select(pair => new StaticRecipe
             {
                 OutputItemId = pair.OutputId,
@@ -95,9 +98,21 @@ public static class StaticRecipes
                 // pick an item from it), which reads right the same way: "(from Amnytas: Commander's Choice Chest)".
                 Method = pair.Offer.Vendor,
                 Ingredients = pair.Offer.Cost
+                    .Where(IsItem)
                     .Select(cost => new StaticIngredient { ItemId = cost.ItemId!.Value, Count = cost.Value })
                     .ToList(),
+                Currencies = pair.Offer.Cost
+                    .Where(cost => !IsItem(cost))
+                    .Select(cost => new StaticCurrency
+                    {
+                        CurrencyId = cost.CurrencyId!.Value, Name = cost.Currency, Amount = cost.Value,
+                    })
+                    .ToList(),
             });
+
+    // An item paid as a currency (ectoplasm, a token). Some account currencies also have a same-named item id (Spirit
+    // Shard); the currency wins.
+    private static bool IsItem(CostComponent cost) => cost.ItemId is > 0 && cost.CurrencyId is null;
 
     /// <summary>Opening a container that holds exactly one item, guaranteed, as a recipe: the container in, what it
     /// holds out (e.g. a Discounted Shard of Lowland Shore, for a Shard of Lowland Shore).</summary>

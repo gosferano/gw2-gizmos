@@ -27,6 +27,10 @@ public class RecipeNode
     public bool AutoExpand => Depth < 2;
     public bool IsCurrency { get; set; }
 
+    /// <summary>For a currency a vendor exchange takes (<see cref="IsCurrency"/>), its coin value: the coin itself, or
+    /// an account currency at its derived weight. A craft's currency (e.g. Research Notes) counts as 0.</summary>
+    public decimal CurrencyValue { get; set; }
+
     /// <summary>For a currency a recipe takes (<see cref="IsCurrency"/>, e.g. Research Notes), its icon's URL.
     /// </summary>
     public string? CurrencyIconUrl { get; set; }
@@ -184,6 +188,7 @@ public class RecipeNode
         {
             if (child.IsCurrency)
             {
+                craftSum += child.CurrencyValue;
                 continue;
             }
 

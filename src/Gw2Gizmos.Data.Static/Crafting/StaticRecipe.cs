@@ -1,4 +1,4 @@
-namespace Gw2Gizmos.Data.Static.Crafting;
+﻿namespace Gw2Gizmos.Data.Static.Crafting;
 
 /// <summary>
 /// A crafting recipe that the GW2 API's <c>/v2/recipes</c> doesn't expose — Mystic Forge combines, daily
@@ -22,6 +22,21 @@ public sealed record StaticRecipe
 
     /// <summary>What the craft consumes. Reference tradeable items where possible so the cost is priceable.</summary>
     public required IReadOnlyList<StaticIngredient> Ingredients { get; init; }
+
+    /// <summary>The coin and account currencies a vendor exchange takes besides its items (e.g. the karma beside a
+    /// Discounted Shard's gemstone); none for a craft.</summary>
+    public IReadOnlyList<StaticCurrency> Currencies { get; init; } = [];
+}
+
+/// <summary>A currency a <see cref="StaticRecipe"/> takes: its /v2/currencies id (Coin = 1), name and amount per craft.
+/// </summary>
+public sealed record StaticCurrency
+{
+    public required int CurrencyId { get; init; }
+
+    public required string Name { get; init; }
+
+    public required int Amount { get; init; }
 }
 
 /// <summary>One input of a <see cref="StaticRecipe"/>: an item id and how many are consumed per craft.</summary>
