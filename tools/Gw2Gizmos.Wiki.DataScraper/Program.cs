@@ -8,6 +8,8 @@ using System.Xml.Linq;
 //
 //   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper            # Mystic Forge recipes → mystic-forge-recipes.json
 //   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper -- vendors # vendor prices for those recipes' ingredients → vendor-items.json
+//   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper -- containers # vendor-sold containers' contents →
+//                                                                          container-contents.json
 //
 // Why the wiki: Mystic Forge recipes and vendor buy-prices aren't in the official v2 API, but they're needed
 // to value untradeable currencies/items (the forge outputs they make, the vendor cost of recipe ingredients)
@@ -31,6 +33,13 @@ http.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
 if (args.Length > 0 && args[0].Equals("vendors", StringComparison.OrdinalIgnoreCase))
 {
     await ScrapeVendorsAsync();
+    return;
+}
+
+// Containers mode: what the vendor-sold containers hold (run after 'vendors'; it reads that catalog).
+if (args.Length > 0 && args[0].Equals("containers", StringComparison.OrdinalIgnoreCase))
+{
+    await ScrapeContainersAsync();
     return;
 }
 
@@ -128,6 +137,121 @@ Console.Error.WriteLine($"Wrote {recipesWithIds.Count} recipe(s) to {outPath}");
 Console.Error.WriteLine("Next: 'dotnet run -- vendors' to scrape vendor prices for these recipes' ingredients.");
 
 // --- helpers ---
+
+// Containers mode entry point. Some vendors sell an item inside a container, e.g. a Discounted Shard of Lowland Shore
+// (for an Amalgamated Gemstone, once a week) that holds one Shard of Lowland Shore; opening it is the cheap way to the
+// shard. Of the items in the vendor catalog, /v2/items says which are containers, and the wiki's SMW says what each
+// holds. Only a container that holds exactly one thing, guaranteed, is kept: opening it is then as good as a recipe.
+async Task ScrapeContainersAsync()
+{
+    const string Gw2Api = "https://api.guildwars2.com/v2";
+    string vendorPath = Path.Combine(AppContext.BaseDirectory, "vendor-items.json");
+    if (!File.Exists(vendorPath))
+    {
+        Console.Error.WriteLine($"No {vendorPath}; run 'vendors' first.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    var names = new Dictionary<int, string>();
+    using (JsonDocument catalog = JsonDocument.Parse(await File.ReadAllTextAsync(vendorPath)))
+    {
+        foreach (JsonElement item in catalog.RootElement.GetProperty("items").EnumerateArray())
+        {
+            if (item.GetProperty("GameId").ValueKind == JsonValueKind.Number)
+            {
+                names[item.GetProperty("GameId").GetInt32()] = item.GetProperty("Item").GetString()!;
+            }
+        }
+    }
+
+    using var api = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+    api.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
+    var containers = new SortedDictionary<string, int>(StringComparer.Ordinal);
+    foreach (int[] chunk in names.Keys.Order().Chunk(200))
+    {
+        using HttpResponseMessage response = await api.GetAsync($"{Gw2Api}/items?ids={string.Join(',', chunk)}");
+        using JsonDocument page = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        if (page.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            continue;
+        }
+
+        foreach (JsonElement item in page.RootElement.EnumerateArray())
+        {
+            int id = item.GetProperty("id").GetInt32();
+            if (item.GetProperty("type").GetString() == "Container"
+                && names[id].IndexOfAny(['|', '[', ']', '{', '}', '=', '#', '<', '>']) < 0)
+            {
+                containers[names[id]] = id;
+            }
+        }
+    }
+
+    Console.Error.WriteLine($"{names.Count} vendor-sold item(s), {containers.Count} of them containers.");
+
+    // Every content row of each container, a few containers per query (the wiki caps an OR's depth).
+    var contents = new Dictionary<string, List<(string Item, int? ItemId, string? Chance, int Quantity)>>(
+        StringComparer.Ordinal);
+    List<string> containerNames = containers.Keys.ToList();
+    for (int i = 0; i < containerNames.Count; i += 12)
+    {
+        List<string> group = containerNames.GetRange(i, Math.Min(12, containerNames.Count - i));
+        string query = $"[[Contained in::{string.Join("||", group)}]]|?Contained in|?Contains item"
+            + "|?Contains item.Has game id|?Has contained item chance|?Has contained item quantity|limit=500";
+        string url = $"{ApiUrl}?action=ask&format=json&query={Uri.EscapeDataString(query)}";
+        using JsonDocument doc = JsonDocument.Parse(await GetWithRetryAsync(url));
+        if (doc.RootElement.TryGetProperty("query", out JsonElement qn)
+            && qn.TryGetProperty("results", out JsonElement rn) && rn.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty row in rn.EnumerateObject())
+            {
+                JsonElement po = row.Value.GetProperty("printouts");
+                if (FirstFulltext(po, "Contained in") is not { } container
+                    || FirstFulltext(po, "Contains item") is not { } item)
+                {
+                    continue;
+                }
+
+                if (!contents.TryGetValue(container, out var rows))
+                {
+                    contents[container] = rows = [];
+                }
+
+                rows.Add((
+                    item,
+                    FirstInt(po, "Has game id"),
+                    AllValues(po, "Has contained item chance").FirstOrDefault(),
+                    FirstInt(po, "Has contained item quantity") ?? 1));
+            }
+        }
+
+        Console.Error.WriteLine(
+            $"  contents: {Math.Min(i + 12, containerNames.Count)}/{containerNames.Count} containers…");
+        await Task.Delay(500);
+    }
+
+    List<ContainerContent> single = contents
+        .Where(pair => containers.ContainsKey(pair.Key)
+            && pair.Value is [{ ItemId: > 0, Quantity: > 0 } only]
+            && string.Equals(only.Chance, "Guaranteed", StringComparison.OrdinalIgnoreCase))
+        .Select(pair => new ContainerContent(
+            containers[pair.Key], pair.Key, pair.Value[0].ItemId!.Value, pair.Value[0].Item, pair.Value[0].Quantity))
+        .OrderBy(content => content.Container, StringComparer.Ordinal)
+        .ToList();
+
+    string outPath = Path.Combine(AppContext.BaseDirectory, "container-contents.json");
+    await File.WriteAllTextAsync(outPath, JsonSerializer.Serialize(
+        new
+        {
+            source = "https://wiki.guildwars2.com",
+            note = "Vendor-sold containers holding exactly one item, guaranteed: opening one gives Quantity of ItemId.",
+            count = single.Count,
+            containers = single,
+        },
+        new JsonSerializerOptions { WriteIndented = true }));
+    Console.Error.WriteLine($"Wrote {single.Count} single-item container(s) to {outPath}");
+}
 
 // Unlisted-items mode entry point. Achievement objectives (e.g. a legendary collection's pieces) often refer to items
 // /v2/items doesn't list, so the app has no name for them. Collect every objective item id from /v2/achievements, keep
@@ -1155,6 +1279,8 @@ internal sealed class VendorProgress
 
     public HashSet<string> SeenOffers { get; set; } = [];
 }
+
+internal sealed record ContainerContent(int ContainerId, string Container, int ItemId, string Item, int Quantity);
 
 internal sealed record VendorItem(int? GameId, string Item, List<VendorOffer> Offers);
 
