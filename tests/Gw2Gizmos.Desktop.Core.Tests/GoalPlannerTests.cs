@@ -1,4 +1,4 @@
-using Gw2Gizmos.RecipeFinder.Model;
+﻿using Gw2Gizmos.RecipeFinder.Model;
 
 namespace Gw2Gizmos.Desktop.Core.Tests;
 
@@ -47,6 +47,22 @@ public sealed class GoalPlannerTests
         Assert.Equal((4, 130L, 260_000L), (buy.ItemId, buy.Count, buy.Copper));
         // The precursor's own material isn't needed, so it isn't set aside.
         Assert.Equal(new Dictionary<int, long> { [2] = 1, [4] = 120 }, plan.Reserved);
+    }
+
+    [Fact]
+    public void An_exchange_dearer_than_buying_once_its_currency_counts_is_bought()
+    {
+        // A vendor gives it for a 100-copper item and karma worth 50, where the trading post asks 120.
+        RecipeNode karma = new()
+        {
+            ItemId = 2, ItemName = "Karma", Count = 1_000, IsCurrency = true, CurrencyValue = 50,
+        };
+        RecipeNode exchanged = Made(1, 1, 120, Bought(3, 1, 100), karma);
+
+        GoalNeeds needs = Assert.Single(Plan(new(), (Goal(1), exchanged)).Goals);
+
+        Assert.Equal(1, Assert.Single(needs.ToBuy).ItemId);
+        Assert.Empty(needs.Currencies);
     }
 
     [Fact]

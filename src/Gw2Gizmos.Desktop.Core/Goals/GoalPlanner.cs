@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Gw2Gizmos.RecipeFinder.Model;
@@ -102,7 +102,9 @@ public static class GoalPlanner
             return true;
         }
 
-        decimal craft = node.Ingredients.Where(child => !child.IsCurrency).Sum(child => child.EffectiveCost);
+        // A vendor exchange's coin and currencies (the karma beside a Discounted Shard's gemstone) count at their coin
+        // value; a craft's currency (Research Notes) has none.
+        decimal craft = node.Ingredients.Sum(child => child.IsCurrency ? child.CurrencyValue : child.EffectiveCost);
         return craft < acquire;
     }
 
