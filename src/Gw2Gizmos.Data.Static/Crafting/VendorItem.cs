@@ -1,4 +1,4 @@
-﻿namespace Gw2Gizmos.Data.Static.Crafting;
+namespace Gw2Gizmos.Data.Static.Crafting;
 
 /// <summary>
 /// An item sold by one or more NPC vendors — data the GW2 API doesn't expose (it only has the merchant
