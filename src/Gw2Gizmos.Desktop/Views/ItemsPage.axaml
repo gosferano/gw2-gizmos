@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="using:Gw2Gizmos.Desktop.Controls"
              xmlns:conv="using:Gw2Gizmos.Desktop.Converters"
@@ -171,12 +171,26 @@
                                             <TextBlock Text="{Binding AcquiredVia, StringFormat=' (from {0})'}" Opacity="0.6"
                                                        VerticalAlignment="Center"
                                                        IsVisible="{Binding AcquiredVia, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                                            <!-- Craft-vs-buy economics: meaningful only with price history on; hidden (so
-                                                 the tree reads as a plain ingredient breakdown) when it's off. -->
+                                            <!-- A currency a vendor exchange takes: its coin value, not craft or buy. -->
                                             <StackPanel Orientation="Horizontal" Classes="economics" VerticalAlignment="Center"
-                                                        IsVisible="{Binding $parent[UserControl].((core:ItemsViewModel)DataContext).PricesEnabled}">
+                                                        IsVisible="{Binding HasCurrencyValue}">
+                                                <TextBlock Text="  ·  ≈ " />
+                                                <c:CoinDisplay Copper="{Binding CurrencyValue}" />
+                                            </StackPanel>
+                                            <!-- Craft-vs-buy economics: meaningful only with price history on; hidden (so
+                                                 the tree reads as a plain ingredient breakdown) when it's off, and for a
+                                                 currency, which is neither made nor bought. -->
+                                            <StackPanel Orientation="Horizontal" Classes="economics" VerticalAlignment="Center">
+                                                <StackPanel.IsVisible>
+                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                        <Binding Path="$parent[UserControl].((core:ItemsViewModel)DataContext).PricesEnabled" />
+                                                        <Binding Path="!IsCurrency" />
+                                                    </MultiBinding>
+                                                </StackPanel.IsVisible>
                                                 <TextBlock Text="  ·  " />
-                                                <TextBlock Text="craft " FontWeight="{Binding CraftIsCheaper, Converter={StaticResource Bold}}" />
+                                                <!-- "craft", "exchange" (a vendor's, for the rows below) or "open". -->
+                                                <TextBlock Text="{Binding CraftLabel, StringFormat='{}{0} '}"
+                                                           FontWeight="{Binding CraftIsCheaper, Converter={StaticResource Bold}}" />
                                                 <!-- Craft cost as coins, or an em-dash when there's no recipe (a 0 would read
                                                      as "free"); "+" when it leaves out parts that can't be bought. -->
                                                 <c:CoinDisplay Copper="{Binding CraftingCost}"

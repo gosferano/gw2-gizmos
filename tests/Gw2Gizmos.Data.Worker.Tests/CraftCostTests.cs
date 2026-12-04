@@ -396,6 +396,11 @@ public sealed class CraftCostTests : IDisposable
 
         Assert.Equal("opening a container", shard.AcquiredVia);
         Assert.True(shard.EffectiveCost < 18_500m);
+        // Labelled for what they are, and the discounted shard's vendor offer isn't also its "buy" price: it's the
+        // exchange below it.
+        RecipeNode discounted = Assert.Single(shard.Ingredients);
+        Assert.Equal(("open", "exchange"), (shard.CraftLabel, discounted.CraftLabel));
+        Assert.Empty(discounted.VendorOffers);
     }
 
     [Fact]

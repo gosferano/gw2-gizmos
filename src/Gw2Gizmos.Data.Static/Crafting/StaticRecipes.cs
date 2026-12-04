@@ -97,6 +97,7 @@ public static class StaticRecipes
                 // Shown as "(from Miyani)" in the craft tree. The wiki also models a choice chest as a vendor (you
                 // pick an item from it), which reads right the same way: "(from Amnytas: Commander's Choice Chest)".
                 Method = pair.Offer.Vendor,
+                Kind = StaticRecipeKind.Exchange,
                 Ingredients = pair.Offer.Cost
                     .Where(IsItem)
                     .Select(cost => new StaticIngredient { ItemId = cost.ItemId!.Value, Count = cost.Value })
@@ -124,6 +125,7 @@ public static class StaticRecipes
                 OutputItemId = content.ItemId,
                 OutputItemCount = content.Quantity,
                 Method = "opening a container",
+                Kind = StaticRecipeKind.Opening,
                 Ingredients = [new StaticIngredient { ItemId = content.ContainerId, Count = 1 }],
             });
 

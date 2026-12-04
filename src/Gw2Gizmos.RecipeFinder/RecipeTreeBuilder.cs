@@ -240,6 +240,7 @@ public class RecipeTreeBuilder
                 currentNode.CraftingCostPerUnit = scaledNode.CraftingCostPerUnit;
                 currentNode.OutputItemCount = scaledNode.OutputItemCount;
                 currentNode.AcquiredVia = scaledNode.AcquiredVia;
+                currentNode.CraftLabel = scaledNode.CraftLabel;
                 currentNode.IsEarned = scaledNode.IsEarned;
                 currentNode.IsVendorAcquirable = scaledNode.IsVendorAcquirable;
                 currentNode.VendorOffers = scaledNode.VendorOffers;
@@ -330,6 +331,7 @@ public class RecipeTreeBuilder
                     // and keep the cheapest, so a forge-only intermediate isn't a 0-cost leaf and we don't have to
                     // guess which forge variant is best (e.g. the 1- vs 10-forge Mystic Clover).
                     RecipeNode? bestRecipeTree = null;
+                    StaticRecipeKind bestKind = StaticRecipeKind.Craft;
                     foreach (StaticRecipe staticRecipe in staticRecipes)
                     {
                         RecipeNode? recipeTree =
@@ -338,6 +340,7 @@ public class RecipeTreeBuilder
                             && IsBetterVariant(recipeTree, bestRecipeTree))
                         {
                             bestRecipeTree = recipeTree;
+                            bestKind = staticRecipe.Kind;
                         }
                     }
 
@@ -347,6 +350,11 @@ public class RecipeTreeBuilder
                         currentNode.CraftingCostPerUnit = bestRecipeTree.CraftingCostPerUnit;
                         currentNode.AcquiredVia = bestRecipeTree.AcquiredVia;
                         currentNode.Ingredients = bestRecipeTree.Ingredients;
+                        if (bestKind is not StaticRecipeKind.Craft)
+                        {
+                            UseExchangeOffersAsRecipes(currentNode, bestKind);
+                        }
+
                         Remember(currentNode, walk, depth);
                     }
                     else
@@ -552,6 +560,7 @@ public class RecipeTreeBuilder
             CurrencyIconUrl = node.CurrencyIconUrl,
             CurrencyValue = node.Count > 0 ? node.CurrencyValue * targetCount / node.Count : 0m,
             AcquiredVia = node.AcquiredVia,
+            CraftLabel = node.CraftLabel,
             IsEarned = node.IsEarned,
             IsVendorAcquirable = node.IsVendorAcquirable,
             VendorOffers = node.VendorOffers,
@@ -725,6 +734,23 @@ public class RecipeTreeBuilder
         };
 
         return new TradingPostPrices(sellOrderPrice, latest.Buy);
+    }
+
+    /// <summary>For an item had by a vendor exchange or by opening a container: labels its cost for what it is, and
+    /// leaves out of its vendor prices the offers that take items. Each of those is an exchange the item's recipes
+    /// already weighed, so as a "buy" price it would be the same purchase again (a Discounted Shard's gemstone,
+    /// honeycomb and karma, both as its exchange and as its price). Offers for coin or currencies alone stay.</summary>
+    private void UseExchangeOffersAsRecipes(RecipeNode node, StaticRecipeKind kind)
+    {
+        node.CraftLabel = kind == StaticRecipeKind.Opening ? "open" : "exchange";
+        node.VendorOffers = node.VendorOffers
+            .Where(offer => !offer.Cost.Any(cost => cost.ItemId is > 0 && cost.CurrencyId is null && !cost.IsCoin))
+            .ToList();
+        List<decimal> perUnit = node.VendorOffers
+            .Select(OfferPerUnitCoinValue)
+            .OfType<decimal>()
+            .ToList();
+        node.VendorCoinCostPerUnit = perUnit.Count > 0 ? perUnit.Min() : null;
     }
 
     /// <summary>Whether a vendor exchange or container opening costs something, with every item it takes costed. Paid
