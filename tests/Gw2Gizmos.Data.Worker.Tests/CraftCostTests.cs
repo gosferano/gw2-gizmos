@@ -404,6 +404,21 @@ public sealed class CraftCostTests : IDisposable
     }
 
     [Fact]
+    public async Task An_offer_only_there_during_a_festival_does_not_price_an_item()
+    {
+        // A Wintersday trader gives 5 Eitrite Ingots for a Snow Diamond; out of Wintersday that's no price for them.
+        const int EitriteIngot = 92317, SnowDiamond = 86627;
+        Seed((SnowDiamond, 165_000));
+
+        await using Gw2GizmosDbContext db = _fixture.NewContext();
+        var builder = new RecipeTreeBuilder(db, RecipeFinder.Configuration.CoinOnly, null);
+        RecipeNode ingot = await builder.BuildTreeAsync(EitriteIngot, CancellationToken.None);
+
+        Assert.Empty(ingot.VendorOffers);
+        Assert.Null(ingot.VendorCoinCostPerUnit);
+    }
+
+    [Fact]
     public async Task A_material_traded_for_tokens_worth_nothing_is_bought_instead()
     {
         // A Kodan Landspeaker gives Lowland Pine Logs for Curious Mursaat Ruin Shards, which cost no coin: the logs

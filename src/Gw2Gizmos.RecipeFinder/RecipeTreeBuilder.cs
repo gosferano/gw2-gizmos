@@ -776,8 +776,10 @@ public class RecipeTreeBuilder
             return;
         }
 
+        // An offer only there during a festival isn't a way to get it most of the year, so it doesn't price it (a
+        // Wintersday trader's 5 Eitrite Ingots for a Snow Diamond made each ingot worth 3 gold).
         node.VendorOffers = vendorItem.Offers
-            .Where(offer => offer.Quantity > 0 && offer.Cost.Count > 0)
+            .Where(offer => offer.Quantity > 0 && offer.Cost.Count > 0 && !offer.IsFestivalOnly)
             .Select(offer => new Model.VendorOffer(
                 offer.Quantity,
                 offer.Cost
