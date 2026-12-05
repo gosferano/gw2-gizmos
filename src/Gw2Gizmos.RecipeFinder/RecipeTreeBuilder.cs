@@ -753,12 +753,11 @@ public class RecipeTreeBuilder
         node.VendorCoinCostPerUnit = perUnit.Count > 0 ? perUnit.Min() : null;
     }
 
-    /// <summary>Whether a vendor exchange or container opening costs something, with every item it takes costed. Paid
-    /// only in account-bound tokens (e.g. Lowland Pine Logs for Curious Mursaat Ruin Shards), it would cost nothing and
-    /// beat buying the item; with an item of unknown cost, it would look cheaper than it is.</summary>
-    private static bool HasPricedInputs(RecipeNode recipeTree) =>
-        recipeTree.CraftingCostPerUnit > 0
-        && recipeTree.Ingredients.All(child => child.IsCurrency || child.EffectiveCostOrNull is not null);
+    /// <summary>Whether a vendor exchange or container opening costs something. Paid only in account-bound tokens (e.g.
+    /// Lowland Pine Logs for Curious Mursaat Ruin Shards), it would cost nothing and beat buying the item. A part of
+    /// unknown cost (Strife Unending's Gift of the Warclaw, an achievement's reward) counts as nothing, as in a craft:
+    /// the cost is then a lower bound, which a fully priced recipe or a known price beats.</summary>
+    private static bool HasPricedInputs(RecipeNode recipeTree) => recipeTree.CraftingCostPerUnit > 0;
 
     /// <summary>What an ingredient adds to its recipe's cost: a currency its coin value, an item its cost.</summary>
     private static decimal IngredientCost(RecipeNode child) =>
