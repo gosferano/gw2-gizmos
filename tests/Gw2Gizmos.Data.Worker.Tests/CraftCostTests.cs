@@ -421,6 +421,22 @@ public sealed class CraftCostTests : IDisposable
     }
 
     [Fact]
+    public async Task An_exchange_taking_an_item_of_any_stats_is_priced()
+    {
+        // Dugan's Gift of the Mistwalker takes a Mistwalker Infusion of any stats, a name with eight ids and none of its
+        // own; the catalog has one of them stand for it, so the exchange counts the infusion.
+        const int GiftOfTheMistwalker = 109618, MistwalkerInfusion = 99784;
+        Seed((MistwalkerInfusion, 10_000));
+
+        await using Gw2GizmosDbContext db = _fixture.NewContext();
+        var builder = new RecipeTreeBuilder(db, RecipeFinder.Configuration.CoinOnly, null);
+        RecipeNode gift = await builder.BuildTreeAsync(GiftOfTheMistwalker, CancellationToken.None);
+
+        Assert.Equal("Dugan", gift.AcquiredVia);
+        Assert.True(gift.EffectiveCost >= 10_000m - 1);
+    }
+
+    [Fact]
     public async Task An_offer_only_there_during_a_festival_does_not_price_an_item()
     {
         // A Wintersday trader gives 5 Eitrite Ingots for a Snow Diamond; out of Wintersday that's no price for them.

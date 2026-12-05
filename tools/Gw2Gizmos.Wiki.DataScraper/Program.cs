@@ -12,6 +12,8 @@ using System.Xml.Linq;
 //                                                                          container-contents.json
 //   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper -- forge-ids <recipes.json[.gz]> # fill in the ids of
 //                                                 names that share a page ("X (legendary)", "X#item2")
+//   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper -- vendor-ids <vendor-items.json[.gz]> # give the names
+//                                                 of an item with several stat versions their stand-in id
 //
 // Why the wiki: Mystic Forge recipes and vendor buy-prices aren't in the official v2 API, but they're needed
 // to value untradeable currencies/items (the forge outputs they make, the vendor cost of recipe ingredients)
@@ -31,6 +33,16 @@ http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
 http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
 http.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
 
+// Items a vendor sells, or takes, by a name that has several stat versions, each its own id, and the version that
+// stands for them all. The wiki's page for such a name lists the versions but carries no one id, so neither the offer
+// selling it nor one taking it in exchange could be priced. Dugan sells the Mistwalker Infusion for the same currencies
+// whichever stats are chosen, and his Gift of the Mistwalker exchange "accepts any Mistwalker Infusion stats" (ids
+// 99784–99850, by the Mystic Forge stat change table on the infusion's page).
+var statVersionIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+{
+    ["Mistwalker Infusion"] = 99784,
+};
+
 // Vendor mode: read the ingredients of the already-scraped recipes and look up who sells each, for how much.
 if (args.Length > 0 && args[0].Equals("vendors", StringComparison.OrdinalIgnoreCase))
 {
@@ -42,6 +54,13 @@ if (args.Length > 0 && args[0].Equals("vendors", StringComparison.OrdinalIgnoreC
 if (args.Length > 0 && args[0].Equals("containers", StringComparison.OrdinalIgnoreCase))
 {
     await ScrapeContainersAsync();
+    return;
+}
+
+// Vendor-ids mode: give a vendor catalog's names of an item with several stat versions their stand-in id.
+if (args.Length > 1 && args[0].Equals("vendor-ids", StringComparison.OrdinalIgnoreCase))
+{
+    await FillVendorIdsAsync(args[1]);
     return;
 }
 
@@ -537,6 +556,7 @@ async Task ScrapeVendorsAsync()
                 })
                 .ToList(),
         })
+        .Select(WithStatVersionIds)
         .OrderBy(v => v.Item, StringComparer.OrdinalIgnoreCase)
         .ToList();
 
@@ -824,6 +844,47 @@ async Task<Dictionary<string, int>> ResolveVariantIdsAsync(IEnumerable<string> r
     Console.Error.WriteLine($"  shared-page names: {idByName.Count} of "
         + $"{sections.Count + names.Count(n => rarity.IsMatch(n))} resolved.");
     return idByName;
+}
+
+// A vendor item, its id and its offers' cost ids filled in for a name with several stat versions (statVersionIds).
+VendorItem WithStatVersionIds(VendorItem item) => item with
+{
+    GameId = item.GameId ?? (statVersionIds.TryGetValue(item.Item, out int id) ? id : null),
+    Offers = item.Offers
+        .Select(offer => offer with
+        {
+            Cost = offer.Cost
+                .Select(c => c.ItemId is null && c.CurrencyId is null
+                    && statVersionIds.TryGetValue(c.Currency, out int costId) ? c with { ItemId = costId } : c)
+                .ToList(),
+        })
+        .ToList(),
+};
+
+// Vendor-ids mode entry point: reads a vendor catalog (the scrape's vendor-items.json, or the embedded .json.gz),
+// applies WithStatVersionIds to it, and writes vendor-items.json.
+async Task FillVendorIdsAsync(string path)
+{
+    await using Stream file = File.OpenRead(path);
+    await using Stream json = path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)
+        ? new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress)
+        : file;
+    using JsonDocument doc = await JsonDocument.ParseAsync(json);
+    List<VendorItem> items = doc.RootElement.GetProperty("items").Deserialize<List<VendorItem>>()!
+        .Select(WithStatVersionIds)
+        .ToList();
+
+    string outPath = Path.Combine(AppContext.BaseDirectory, "vendor-items.json");
+    await File.WriteAllTextAsync(outPath, JsonSerializer.Serialize(
+        new
+        {
+            source = doc.RootElement.GetProperty("source").GetString(),
+            note = doc.RootElement.GetProperty("note").GetString(),
+            count = items.Count,
+            items,
+        },
+        new JsonSerializerOptions { WriteIndented = true }));
+    Console.Error.WriteLine($"Wrote {items.Count} vendor-sold item(s) to {outPath}");
 }
 
 // Forge-ids mode entry point: reads a recipe file (the scrape's mystic-forge-recipes.json, or the embedded .json.gz),
