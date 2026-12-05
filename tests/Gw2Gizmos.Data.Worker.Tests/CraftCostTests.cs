@@ -404,6 +404,54 @@ public sealed class CraftCostTests : IDisposable
     }
 
     [Fact]
+    public async Task An_exchange_with_a_part_of_unknown_cost_still_counts_what_it_can()
+    {
+        // Dugan gives Strife Unending for three gifts. Gift of the Warclaw is an achievement's reward, of no known
+        // cost; Gift of the Mist Warrior takes 25 Piles of Recycled Siege Equipment, among others. The legendary costs
+        // what can be priced, as a craft with such a part does, not nothing.
+        const int StrifeUnending = 109012, RecycledSiege = 103913;
+        Seed((RecycledSiege, 2_000));
+
+        await using Gw2GizmosDbContext db = _fixture.NewContext();
+        var builder = new RecipeTreeBuilder(db, RecipeFinder.Configuration.CoinOnly, null);
+        RecipeNode strife = await builder.BuildTreeAsync(StrifeUnending, CancellationToken.None);
+
+        Assert.Equal("Dugan", strife.AcquiredVia);
+        Assert.True(strife.EffectiveCost >= 25 * 2_000m);
+    }
+
+    [Fact]
+    public async Task An_exchange_taking_an_item_of_any_stats_is_priced()
+    {
+        // Dugan's Gift of the Mistwalker takes a Mistwalker Infusion of any stats, a name with eight ids and none of its
+        // own; the catalog has one of them stand for it, so the exchange counts the infusion.
+        const int GiftOfTheMistwalker = 109618, MistwalkerInfusion = 99784;
+        Seed((MistwalkerInfusion, 10_000));
+
+        await using Gw2GizmosDbContext db = _fixture.NewContext();
+        var builder = new RecipeTreeBuilder(db, RecipeFinder.Configuration.CoinOnly, null);
+        RecipeNode gift = await builder.BuildTreeAsync(GiftOfTheMistwalker, CancellationToken.None);
+
+        Assert.Equal("Dugan", gift.AcquiredVia);
+        Assert.True(gift.EffectiveCost >= 10_000m - 1);
+    }
+
+    [Fact]
+    public async Task An_offer_only_there_during_a_festival_does_not_price_an_item()
+    {
+        // A Wintersday trader gives 5 Eitrite Ingots for a Snow Diamond; out of Wintersday that's no price for them.
+        const int EitriteIngot = 92317, SnowDiamond = 86627;
+        Seed((SnowDiamond, 165_000));
+
+        await using Gw2GizmosDbContext db = _fixture.NewContext();
+        var builder = new RecipeTreeBuilder(db, RecipeFinder.Configuration.CoinOnly, null);
+        RecipeNode ingot = await builder.BuildTreeAsync(EitriteIngot, CancellationToken.None);
+
+        Assert.Empty(ingot.VendorOffers);
+        Assert.Null(ingot.VendorCoinCostPerUnit);
+    }
+
+    [Fact]
     public async Task A_material_traded_for_tokens_worth_nothing_is_bought_instead()
     {
         // A Kodan Landspeaker gives Lowland Pine Logs for Curious Mursaat Ruin Shards, which cost no coin: the logs

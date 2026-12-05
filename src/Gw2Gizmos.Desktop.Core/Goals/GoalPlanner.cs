@@ -108,7 +108,7 @@ public static class GoalPlanner
         return craft < acquire;
     }
 
-    private static decimal Unit(RecipeNode node) => node.Count > 0 ? node.EffectiveCost / node.Count : 0;
+    private static decimal Unit(RecipeNode node) => node.EffectiveCostPerUnit;
 
     /// <summary>One goal's walk down its tree, taking from the holdings and wallet left by the goals before.</summary>
     private sealed class Walk(Dictionary<int, long> items, Dictionary<int, long> wallet, Dictionary<int, long> reserved)

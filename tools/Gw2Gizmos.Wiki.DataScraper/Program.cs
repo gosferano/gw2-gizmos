@@ -10,6 +10,10 @@ using System.Xml.Linq;
 //   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper -- vendors # vendor prices for those recipes' ingredients → vendor-items.json
 //   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper -- containers # vendor-sold containers' contents →
 //                                                                          container-contents.json
+//   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper -- forge-ids <recipes.json[.gz]> # fill in the ids of
+//                                                 names that share a page ("X (legendary)", "X#item2")
+//   dotnet run --project tools/Gw2Gizmos.Wiki.DataScraper -- vendor-ids <vendor-items.json[.gz]> # give the names
+//                                                 of an item with several stat versions their stand-in id
 //
 // Why the wiki: Mystic Forge recipes and vendor buy-prices aren't in the official v2 API, but they're needed
 // to value untradeable currencies/items (the forge outputs they make, the vendor cost of recipe ingredients)
@@ -29,6 +33,16 @@ http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
 http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
 http.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
 
+// Items a vendor sells, or takes, by a name that has several stat versions, each its own id, and the version that
+// stands for them all. The wiki's page for such a name lists the versions but carries no one id, so neither the offer
+// selling it nor one taking it in exchange could be priced. Dugan sells the Mistwalker Infusion for the same currencies
+// whichever stats are chosen, and his Gift of the Mistwalker exchange "accepts any Mistwalker Infusion stats" (ids
+// 99784–99850, by the Mystic Forge stat change table on the infusion's page).
+var statVersionIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+{
+    ["Mistwalker Infusion"] = 99784,
+};
+
 // Vendor mode: read the ingredients of the already-scraped recipes and look up who sells each, for how much.
 if (args.Length > 0 && args[0].Equals("vendors", StringComparison.OrdinalIgnoreCase))
 {
@@ -40,6 +54,20 @@ if (args.Length > 0 && args[0].Equals("vendors", StringComparison.OrdinalIgnoreC
 if (args.Length > 0 && args[0].Equals("containers", StringComparison.OrdinalIgnoreCase))
 {
     await ScrapeContainersAsync();
+    return;
+}
+
+// Vendor-ids mode: give a vendor catalog's names of an item with several stat versions their stand-in id.
+if (args.Length > 1 && args[0].Equals("vendor-ids", StringComparison.OrdinalIgnoreCase))
+{
+    await FillVendorIdsAsync(args[1]);
+    return;
+}
+
+// Forge-ids mode: fill in a recipe file's ids for names that share a wiki page, without scraping the recipes again.
+if (args.Length > 1 && args[0].Equals("forge-ids", StringComparison.OrdinalIgnoreCase))
+{
+    await FillForgeIdsAsync(args[1]);
     return;
 }
 
@@ -109,6 +137,10 @@ List<string> recipeItemNames = recipes
     .ToList();
 Console.Error.WriteLine($"Resolving ids for {recipeItemNames.Count} distinct recipe item name(s)…");
 Dictionary<string, int> recipeIds = await ResolveIdsAsync(recipeItemNames);
+foreach ((string name, int id) in await ResolveVariantIdsAsync(recipeItemNames.Where(n => !recipeIds.ContainsKey(n))))
+{
+    recipeIds[name] = id;
+}
 
 List<Recipe> recipesWithIds = recipes
     .Select(r => r with
@@ -524,6 +556,7 @@ async Task ScrapeVendorsAsync()
                 })
                 .ToList(),
         })
+        .Select(WithStatVersionIds)
         .OrderBy(v => v.Item, StringComparer.OrdinalIgnoreCase)
         .ToList();
 
@@ -738,6 +771,162 @@ async Task<Dictionary<string, int>> ResolveIdsAsync(IEnumerable<string> rawNames
     }
 
     return idByName;
+}
+
+// Ids for names that share a wiki page with other items of the same name, as a recipe writes them: "Triumphant Hero's
+// Raiment (legendary)" (the page's item of that rarity) or "Triumphant Hero's Raiment#item2" (the page's second item,
+// here the ascended coat). The plain name points at the page, which holds several ids, so ResolveIdsAsync can't tell
+// which is meant. Each item on such a page is its own subobject, with its game id and rarity.
+async Task<Dictionary<string, int>> ResolveVariantIdsAsync(IEnumerable<string> rawNames)
+{
+    var idByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    var rarity = new Regex(@"^(?<name>.+) \((?<rarity>Basic|Fine|Masterwork|Rare|Exotic|Ascended|Legendary)\)$",
+        RegexOptions.IgnoreCase);
+    List<string> names = rawNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    // "X#itemN": the subobject itself, a few to a query.
+    List<string> sections = names
+        .Where(n => Regex.IsMatch(n, @"#item\d+$") && n.IndexOfAny(['|', '[', ']', '{', '}', '=', '<', '>']) < 0)
+        .ToList();
+    foreach (string[] group in sections.Chunk(12))
+    {
+        string query = "[[" + string.Join("||", group) + "]]|?Has game id|limit=500";
+        using JsonDocument doc = JsonDocument.Parse(
+            await GetWithRetryAsync($"{ApiUrl}?action=ask&format=json&query={Uri.EscapeDataString(query)}"));
+        if (doc.RootElement.TryGetProperty("query", out JsonElement qn)
+            && qn.TryGetProperty("results", out JsonElement rn) && rn.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty result in rn.EnumerateObject())
+            {
+                if (FirstInt(result.Value.GetProperty("printouts"), "Has game id") is int id)
+                {
+                    idByName[result.Name] = id;
+                }
+            }
+        }
+
+        await Task.Delay(500);
+    }
+
+    // "X (rarity)": the item named X of that rarity, when there's exactly one.
+    foreach (string name in names)
+    {
+        Match match = rarity.Match(name);
+        if (!match.Success || match.Groups["name"].Value.IndexOfAny(['|', '[', ']', '{', '}', '=', '#', '<', '>']) >= 0)
+        {
+            continue;
+        }
+
+        // Recipes write the rarity in lower case ("(legendary)"); the property holds it capitalised.
+        string rarityName = char.ToUpperInvariant(match.Groups["rarity"].Value[0])
+            + match.Groups["rarity"].Value[1..].ToLowerInvariant();
+        string query = $"[[Has canonical name::{match.Groups["name"].Value}]]"
+            + $"[[Has item rarity::{rarityName}]]|?Has game id|limit=50";
+        using JsonDocument doc = JsonDocument.Parse(
+            await GetWithRetryAsync($"{ApiUrl}?action=ask&format=json&query={Uri.EscapeDataString(query)}"));
+        if (doc.RootElement.TryGetProperty("query", out JsonElement qn)
+            && qn.TryGetProperty("results", out JsonElement rn) && rn.ValueKind == JsonValueKind.Object)
+        {
+            List<int> ids = rn.EnumerateObject()
+                .Select(result => FirstInt(result.Value.GetProperty("printouts"), "Has game id"))
+                .OfType<int>()
+                .Distinct()
+                .ToList();
+            if (ids is [int only])
+            {
+                idByName[name] = only;
+            }
+        }
+
+        await Task.Delay(500);
+    }
+
+    Console.Error.WriteLine($"  shared-page names: {idByName.Count} of "
+        + $"{sections.Count + names.Count(n => rarity.IsMatch(n))} resolved.");
+    return idByName;
+}
+
+// A vendor item, its id and its offers' cost ids filled in for a name with several stat versions (statVersionIds).
+VendorItem WithStatVersionIds(VendorItem item) => item with
+{
+    GameId = item.GameId ?? (statVersionIds.TryGetValue(item.Item, out int id) ? id : null),
+    Offers = item.Offers
+        .Select(offer => offer with
+        {
+            Cost = offer.Cost
+                .Select(c => c.ItemId is null && c.CurrencyId is null
+                    && statVersionIds.TryGetValue(c.Currency, out int costId) ? c with { ItemId = costId } : c)
+                .ToList(),
+        })
+        .ToList(),
+};
+
+// Vendor-ids mode entry point: reads a vendor catalog (the scrape's vendor-items.json, or the embedded .json.gz),
+// applies WithStatVersionIds to it, and writes vendor-items.json.
+async Task FillVendorIdsAsync(string path)
+{
+    await using Stream file = File.OpenRead(path);
+    await using Stream json = path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)
+        ? new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress)
+        : file;
+    using JsonDocument doc = await JsonDocument.ParseAsync(json);
+    List<VendorItem> items = doc.RootElement.GetProperty("items").Deserialize<List<VendorItem>>()!
+        .Select(WithStatVersionIds)
+        .ToList();
+
+    string outPath = Path.Combine(AppContext.BaseDirectory, "vendor-items.json");
+    await File.WriteAllTextAsync(outPath, JsonSerializer.Serialize(
+        new
+        {
+            source = doc.RootElement.GetProperty("source").GetString(),
+            note = doc.RootElement.GetProperty("note").GetString(),
+            count = items.Count,
+            items,
+        },
+        new JsonSerializerOptions { WriteIndented = true }));
+    Console.Error.WriteLine($"Wrote {items.Count} vendor-sold item(s) to {outPath}");
+}
+
+// Forge-ids mode entry point: reads a recipe file (the scrape's mystic-forge-recipes.json, or the embedded .json.gz),
+// fills in the ids ResolveVariantIdsAsync can find for names still without one, and writes mystic-forge-recipes.json.
+async Task FillForgeIdsAsync(string path)
+{
+    await using Stream file = File.OpenRead(path);
+    await using Stream json = path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)
+        ? new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress)
+        : file;
+    using JsonDocument doc = await JsonDocument.ParseAsync(json);
+    List<Recipe> recipes = doc.RootElement.GetProperty("recipes").Deserialize<List<Recipe>>()!;
+
+    List<string> missing = recipes
+        .SelectMany(r => r.Ingredients.Where(ing => ing.Id is null).Select(ing => ing.Name)
+            .Concat(r.OutputId is null ? [r.Output] : []))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+    Console.Error.WriteLine($"{recipes.Count} recipe(s), {missing.Count} name(s) without an id.");
+    Dictionary<string, int> ids = await ResolveVariantIdsAsync(missing);
+
+    List<Recipe> filled = recipes
+        .Select(r => r with
+        {
+            OutputId = r.OutputId ?? (ids.TryGetValue(r.Output, out int oid) ? oid : null),
+            Ingredients = r.Ingredients
+                .Select(ing => ing.Id is null && ids.TryGetValue(ing.Name, out int iid) ? ing with { Id = iid } : ing)
+                .ToList(),
+        })
+        .ToList();
+
+    string outPath = Path.Combine(AppContext.BaseDirectory, "mystic-forge-recipes.json");
+    await File.WriteAllTextAsync(outPath, JsonSerializer.Serialize(
+        new
+        {
+            source = doc.RootElement.GetProperty("source").GetString(),
+            category = doc.RootElement.GetProperty("category").GetString(),
+            count = filled.Count,
+            recipes = filled,
+        },
+        new JsonSerializerOptions { WriteIndented = true }));
+    Console.Error.WriteLine($"Wrote {filled.Count} recipe(s) to {outPath}");
 }
 
 // Distinct values of a printout, handling both plain-text properties (rarity, type) and page properties

@@ -173,12 +173,29 @@ public class RecipeNode
     public decimal EffectiveCost => Costs().Cost;
 
     /// <summary>
+    /// What one of it costs: <see cref="EffectiveCost"/> shared over the count, except that when it's made, the cost
+    /// is shared over everything the crafts make. An exchange giving 25 Kralkatite Ore for 75 Eternal Ice Shards makes
+    /// one ore cost three shards, not seventy-five.
+    /// </summary>
+    public decimal EffectiveCostPerUnit
+    {
+        get
+        {
+            (decimal cost, _, bool made) = Costs();
+            decimal shares = made && OutputItemCount > 0
+                ? Math.Ceiling(Count / OutputItemCount) * OutputItemCount
+                : Count;
+            return shares > 0 ? cost / shares : cost;
+        }
+    }
+
+    /// <summary>
     /// <see cref="EffectiveCost"/> and <see cref="EffectiveCostOrNull"/> together, in one pass over the tree. Each
     /// needs both of every ingredient's, so working them out separately asked each ingredient twice, and each of
     /// those asked theirs twice again: the work doubled at every level of the tree (a legendary's promotion chains
     /// run deep), which kept the worker's craft-cost runs at a full core for seconds.
     /// </summary>
-    private (decimal Cost, decimal? Known) Costs()
+    private (decimal Cost, decimal? Known, bool Made) Costs()
     {
         decimal? acquire = CheapestAcquisition();
         if (!IsCraftable)
@@ -186,7 +203,7 @@ public class RecipeNode
             // Cheapest buy/vendor coin-equivalent; else 0 when a vendor sells it for a currency we couldn't value
             // (obtainable, just uncosted) or it's earned by playing; else genuinely unknown (account-bound, no
             // acquisition path), which the roll-up counts as 0.
-            return (acquire ?? 0m, acquire ?? (IsVendorAcquirable || IsEarned ? 0m : null));
+            return (acquire ?? 0m, acquire ?? (IsVendorAcquirable || IsEarned ? 0m : null), false);
         }
 
         decimal craftSum = 0m; // untradeable/unpriced children contribute 0
@@ -199,7 +216,7 @@ public class RecipeNode
                 continue;
             }
 
-            (decimal cost, decimal? known) = child.Costs();
+            (decimal cost, decimal? known, _) = child.Costs();
             craftSum += cost;
             craftFullyKnown &= known is not null;
         }
@@ -207,13 +224,14 @@ public class RecipeNode
         // A known child's cost is the same either way, so a fully known craft is the same sum for both.
         if (craftFullyKnown)
         {
-            decimal cheapest = acquire is { } known ? Math.Min(known, craftSum) : craftSum;
-            return (cheapest, cheapest);
+            bool made = acquire is not { } known || craftSum < known;
+            decimal cheapest = made ? craftSum : acquire!.Value;
+            return (cheapest, cheapest, made);
         }
 
         // Partially priced: the craft sum is only a lower bound, so prefer a known buy/vendor cost; fall back to the
         // partial craft only when the item can't be bought at all (and then the cost isn't known).
-        return (acquire ?? craftSum, acquire);
+        return (acquire ?? craftSum, acquire, acquire is null);
     }
 
     /// <summary>
