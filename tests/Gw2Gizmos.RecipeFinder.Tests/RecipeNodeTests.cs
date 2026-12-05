@@ -43,6 +43,26 @@ public class RecipeNodeTests
     }
 
     [Fact]
+    public void One_made_by_a_craft_that_makes_several_costs_its_share()
+    {
+        // An exchange giving 25 Kralkatite Ore for 75 shards at 1,000 each: one ore costs three shards.
+        RecipeNode ore = Craftable(0, 1, Leaf(buy: 1_000, count: 75));
+        ore.OutputItemCount = 25;
+
+        Assert.Equal(75_000m, ore.EffectiveCost); // the whole exchange, which is what getting one takes
+        Assert.Equal(3_000m, ore.EffectiveCostPerUnit);
+    }
+
+    [Fact]
+    public void One_bought_costs_its_price_whatever_its_recipe_makes()
+    {
+        RecipeNode ore = Craftable(2_000, 1, Leaf(buy: 1_000, count: 75));
+        ore.OutputItemCount = 25;
+
+        Assert.Equal(2_000m, ore.EffectiveCostPerUnit);
+    }
+
+    [Fact]
     public void EffectiveCost_OfALeaf_IsItsScaledBuyPrice()
     {
         RecipeNode leaf = Leaf(buy: 100, count: 2);

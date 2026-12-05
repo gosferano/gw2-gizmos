@@ -141,7 +141,8 @@ public class ItemCraftCostUpdater
             }
 
             RecipeNode tree = await builder.BuildTreeAsync(itemId, stoppingToken);
-            if (tree.EffectiveCost is > 0 and var cost)
+            // One item's share: an exchange or craft that makes several (25 Kralkatite Ore at once) isn't all its cost.
+            if (tree.EffectiveCostPerUnit is > 0 and var cost)
             {
                 rows.Add(new ItemCoinCost { ItemId = itemId, Cost = (double)cost, ComputedAtUtc = computedAt });
             }
