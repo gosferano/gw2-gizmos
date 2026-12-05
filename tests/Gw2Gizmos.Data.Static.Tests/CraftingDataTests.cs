@@ -120,4 +120,15 @@ public class CraftingDataTests
 
         Assert.Contains(recipe.Ingredients, i => i.ItemId == ObsidianShard && i.Count == 50);
     }
+
+    [Fact]
+    public void A_recipe_naming_an_item_that_shares_its_page_is_resolved()
+    {
+        // The wiki writes the legendary as "Triumphant Hero's Raiment (legendary)" and its precursor as
+        // "Triumphant Hero's Raiment#item2", the ascended coat: the page also has the exotic one.
+        const int LegendaryRaiment = 83036, AscendedRaiment = 81338;
+        StaticRecipe recipe = Assert.Single(StaticRecipes.ByOutputItemId[LegendaryRaiment]);
+
+        Assert.Contains(recipe.Ingredients, ingredient => ingredient.ItemId == AscendedRaiment);
+    }
 }
